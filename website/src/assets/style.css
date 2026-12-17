@@ -362,6 +362,7 @@ body.home .draft-note { max-width: 1184px; margin: 28px auto; }
 html.dark .pn span.badge { color: #8cbcff; }
 .pn:hover { border-color: var(--brand); box-shadow: var(--shadow); text-decoration: none; }
 .footer { max-width: 800px; margin-top: 48px; padding-top: 20px; border-top: 1px solid var(--border); font-size: 13px; color: var(--fg-muted); display: flex; flex-wrap: wrap; justify-content: space-between; gap: 6px 24px; }
+.footer-legal { flex-basis: 100%; }
 .site-footer { background: #0f0f1a; color: #b9b9cc; margin-top: 80px; padding: 56px 28px 36px; }
 .site-footer-inner { max-width: 1240px; margin: 0 auto; display: grid; grid-template-columns: 1.4fr repeat(4, 1fr); gap: 32px; }
 .site-footer h4 { color: #fff; font-size: 13px; text-transform: uppercase; letter-spacing: .07em; margin: 0 0 12px; }
@@ -405,7 +406,8 @@ body:not(.home) .site-footer { display: none; }
 @media (max-width: 860px) { .cards.three { grid-template-columns: 1fr; } }
 .top-links a { white-space: nowrap; }
 .search { width: min(280px, 26vw); }
-body.home .footer { display: none; }
+body.home .footer { max-width: 860px; margin: 64px auto 0; padding-bottom: 40px; justify-content: center; text-align: center; }
+body.home .footer > :not(.footer-legal) { display: none; }
 .brand img { display: block; height: 26px; width: auto; }   /* one-line GeoLift wordmark */
 .brand .logo-dark, html.dark .brand .logo-light { display: none; }
 html.dark .brand .logo-dark { display: block; }

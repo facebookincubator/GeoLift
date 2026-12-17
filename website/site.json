@@ -2,7 +2,7 @@
   "project": "GeoLift",
   "package": "geolift",
   "pip_name": "geolift",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "repo_url": "https://github.com/facebookincubator/GeoLift",
   "nav": [
     {

@@ -14,7 +14,7 @@
     var root = document.documentElement;
     var apply = function () {
       var dark = root.classList.toggle("dark");
-      try { localStorage.setItem("theme", dark ? "dark" : "light"); } catch (e) {}
+      try { localStorage.setItem("geolift-theme", dark ? "dark" : "light"); } catch (e) {}
     };
     if (window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches) { apply(); return; }
     if (!document.startViewTransition) {

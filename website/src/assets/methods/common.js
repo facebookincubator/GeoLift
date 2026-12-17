@@ -294,7 +294,7 @@
 
   GL.initTheme = function () {
     try {
-      if (localStorage.getItem("theme") !== "light") document.documentElement.classList.add("dark");
+      if (localStorage.getItem("geolift-theme") !== "light") document.documentElement.classList.add("dark");
     } catch (e) {
       document.documentElement.classList.add("dark");
     }
@@ -307,7 +307,7 @@
   GL.bindTheme = function () {
     document.querySelector(".theme-btn").addEventListener("click", () => {
       const dark = document.documentElement.classList.toggle("dark");
-      try { localStorage.setItem("theme", dark ? "dark" : "light"); } catch (e) {}
+      try { localStorage.setItem("geolift-theme", dark ? "dark" : "light"); } catch (e) {}
     });
   };
 

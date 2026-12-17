@@ -5,12 +5,14 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Page not found · GeoLift</title>
 <style>
-  body { margin: 0; font-family: system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; color: #1c2b33; background: #fff; }
+  body { margin: 0; font-family: system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; color: #e6e9ee; background: #0f1117; }
   main { max-width: 640px; margin: 18vh auto 0; padding: 0 24px; line-height: 1.6; }
   h1 { font-size: 28px; margin: 0 0 12px; }
-  a { color: #0064e0; }
-  @media (prefers-color-scheme: dark) { body { color: #e6e9ee; background: #0f1117; } a { color: #6ea8ff; } }
+  a { color: #6ea8ff; }
+  html.light body { color: #1c2b33; background: #fff; }
+  html.light a { color: #0064e0; }
 </style>
+<script>try{if(localStorage.getItem("geolift-theme")==="light")document.documentElement.classList.add("light")}catch(e){}</script>
 </head>
 <body>
 <main>

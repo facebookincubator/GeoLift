@@ -1,0 +1,538 @@
+<!-- title: Study Declaration API -->
+<!-- description: Create, validate, read, update and stop a {{project}} study on Meta with the Study Declaration API, over HTTP or through {{package}}: request fields, cell rules, geo codes, limits and how the holdout is applied. -->
+
+<p>Create, validate, read, update or stop a study through the Study Declaration API, with {{package}} or a direct call, and look up its request fields, cell rules, geo codes, limits and errors. Its requests go to the Ad Study endpoint of Meta's Marketing API, the same one Conversion Lift uses (see Meta's <a href="https://developers.facebook.com/documentation/ads-commerce/marketing-api/guides/lift-studies">Lift Studies</a> guide), with the study type <code>GEO_LIFT</code>. {{package}} calls it over HTTPS with the Python standard library, so it doesn't need the Facebook Business SDK; curl and the Business SDK work too. The <a href="#geolift-function-reference">{{package}} function reference</a> at the end lists each function's arguments and errors.</p>
+<table>
+  <tr><th>Task</th><th>With {{project}}</th><th>Direct API call</th></tr>
+  <tr><td>Create</td><td><code>submit_geo_study()</code> (preferred)</td><td><code>POST /&lt;BUSINESS_ID&gt;/ad_studies</code></td></tr>
+  <tr><td>Preview</td><td><code>submit_geo_study</code>, <code>update_geo_study</code> and <code>stop_geo_study</code> print each request, token redacted, as they send it; none previews it. To check a request without saving it, use <code>validate=True</code> (Validate below).</td><td>Build the body with <code>settings.to_declaration(...).to_payload()</code> and inspect it</td></tr>
+  <tr><td>Validate</td><td><code>submit_geo_study(..., validate=True)</code> and <code>update_geo_study(..., validate=True)</code> send the request with <code>execution_options=["validate_only"]</code>, so the API runs every check and saves nothing; <code>stop_geo_study</code> has no such option.</td><td>The create or update POST with <code>execution_options=["validate_only"]</code>: the API runs every check and saves nothing</td></tr>
+  <tr><td>Read</td><td><code>read_geo_study()</code>; <code>reconcile_settings()</code> makes saved settings follow the stored study</td><td><code>GET /&lt;STUDY_ID&gt;</code> and <code>GET /&lt;STUDY_ID&gt;/cells</code></td></tr>
+  <tr><td>Update</td><td><code>update_geo_study()</code>, which returns settings that match what the API stored</td><td><code>POST /&lt;STUDY_ID&gt;</code></td></tr>
+  <tr><td>Stop early</td><td><code>stop_geo_study()</code>, which returns settings that end at the stop and record it</td><td><code>DELETE /&lt;STUDY_ID&gt;</code></td></tr>
+  <tr><td>Analyze</td><td><code>analyze_geo_study()</code> (preferred)</td><td>Not an API operation: the API runs no analysis and returns no outcomes. Advanced users can call the <code>{{package}}.scmtools</code> functions directly; see <a href="api-reference.html#advanced-fit-models-directly">Advanced: fit models directly</a>.</td></tr>
+</table>
+<p>You need the access set up in <a href="install.html#set-up-marketing-api-access">Install</a>: a token with <code>ads_management</code>, an app with full Marketing API access, and the Admin or Advertiser role on every ad account in the study. Changing or stopping a study later needs that access to every ad account already in it, and permission to edit the study, for example as its creator or an admin of its business. {{project}} calls Graph API <code>v26.0</code> by default (<code>v23.0</code> is deprecated for {{project}} study creation); set <code>api_version</code> on the <code>Connection</code> to use another version. In the HTTP examples, replace <code>&lt;API_VERSION&gt;</code>, <code>&lt;BUSINESS_ID&gt;</code>, <code>&lt;STUDY_ID&gt;</code> and the other placeholders with your own values, and set <code>META_ACCESS_TOKEN</code> in your environment.</p>
+
+<h2>Differences from Conversion Lift</h2>
+<ol>
+  <li>Set the study <code>type</code> to <code>GEO_LIFT</code>.</li>
+  <li>Add <code>exclusion_geo</code> to the cell to list the geos to hold out.</li>
+  <li>Don't pass <code>treatment_percentage</code> or <code>control_percentage</code>. The holdout is defined by geos, so they don't apply.</li>
+  <li>Don't create objectives.</li>
+</ol>
+
+<h2>Create a study</h2>
+<p>With {{project}}, build the settings, then submit them. Every argument is set once, in <code>SUBMIT</code>. Declaring needs your own IDs and token, so the code builds the settings and skips the <code>submit_geo_study</code> call while <code>ready_to_submit</code> is <code>False</code>. With your values in <code>SUBMIT</code>, the call has the API check the study without creating it; remove <code>validate=True</code> to create it.</p>
+<pre><code class="language-python">from datetime import datetime, timedelta
+from zoneinfo import ZoneInfo
+
+from {{package}} import (
+    Connection,
+    Intervention,
+    SavedSettings,
+    SubmitArgs,
+    read_geo_study,
+    reconcile_settings,
+    stop_geo_study,
+    submit_geo_study,
+    update_geo_study,
+)
+
+CONNECTION = Connection(access_token="<ACCESS_TOKEN>")  # api_version="v26.0", timeout=30.0
+SUBMIT = SubmitArgs(
+    **CONNECTION,
+    business_id="1234567890123456",  # placeholder: your business ID
+    name="{{project}} walkthrough",
+    cell_name="Geo holdout",
+    adaccounts=["1234567890"],  # placeholder: or campaigns=[...], adsets=[...]
+    validate=True,  # the API checks the study and saves nothing; remove to declare it
+)
+PACIFIC = ZoneInfo("America/Los_Angeles")
+START = datetime(2030, 12, 16, tzinfo=PACIFIC)  # midnight Pacific
+END = datetime(2030, 12, 30, tzinfo=PACIFIC)  # midnight Pacific, exclusive
+
+planned = SavedSettings.from_holdout(
+    # Comscore markets here; US states (r-) and ZIP codes (z-1_) work too. Mixing
+    # levels works, but we advise against it: analysis then needs allow_mixed_levels.
+    holdout_geos=["com-2001", "com-2002"],
+    start_time=START,
+    end_time=END,
+    intervention=Intervention.GO_DARK,
+)
+# With your own IDs and token in SUBMIT, set ready_to_submit = True to declare it:
+ready_to_submit = False
+if ready_to_submit:
+    settings = submit_geo_study(planned, **SUBMIT)
+else:
+    settings = planned</code></pre>
+<p>With your IDs and token in <code>SUBMIT</code> and <code>ready_to_submit = True</code>, the call prints the request as it sends it, with the token redacted. With <code>validate=True</code> the request carries <code>execution_options</code>:</p>
+<pre><code class="language-text">POST https://graph.facebook.com/v26.0/1234567890123456/ad_studies
+{
+  "access_token": "<redacted>",
+  "cells": [
+    {
+      "adaccounts": [
+        "1234567890"
+      ],
+      "exclusion_geo": [
+        "com-2001",
+        "com-2002"
+      ],
+      "name": "Geo holdout"
+    }
+  ],
+  "end_time": 1924848000,
+  "execution_options": [
+    "validate_only"
+  ],
+  "name": "{{project}} walkthrough",
+  "start_time": 1923638400,
+  "type": "GEO_LIFT"
+}</code></pre>
+<ul>
+  <li>With <code>validate=True</code>, the API runs every check a real request runs and saves nothing. The call returns the settings unchanged, so <code>settings.study_id</code> stays <code>None</code>. Without it, the call creates the study and returns the settings with the new study's ID. Save them before the study starts with <code>settings.save("study_settings.json")</code>.</li>
+  <li>Study times are timezone-aware datetimes in whole seconds; the request carries them as Unix seconds. The end is exclusive.</li>
+  <li>Once the API accepts a create, the call prints <code>STUDY SUBMITTED</code> with the study's ID, holdout size and dates, then a link to the study's setup page and a reminder: if you change the study there, run <code>reconcile_settings(settings, read_geo_study(...))</code> and save the settings again. A validation prints <code>VALIDATED</code>. If the API rejects the request, the error starts <code>Submit failed:</code> (<code>Validation failed:</code>).</li>
+  <li><code>verbose=False</code> prints nothing. The token is never printed, stored or returned.</li>
+  <li>If a real create gets no response, {{project}} raises an error saying the study may already exist. List your business's ad studies before you retry, so you don't create a duplicate. A validation that gets no response saved nothing, so retry it.</li>
+</ul>
+
+<h3>Create over HTTP</h3>
+<p>Send <code>POST https://graph.facebook.com/&lt;API_VERSION&gt;/&lt;BUSINESS_ID&gt;/ad_studies</code> with these fields:</p>
+<table>
+  <tr><th>Field</th><th>Value</th><th>{{project}} sends</th></tr>
+  <tr><td><code>type</code></td><td><code>GEO_LIFT</code>. <em>Required.</em></td><td><code>GEO_LIFT</code></td></tr>
+  <tr><td><code>name</code></td><td>Study name. <em>Required.</em></td><td><code>name</code></td></tr>
+  <tr><td><code>description</code></td><td>Short description of the study.</td><td><code>description</code>, if set</td></tr>
+  <tr><td><code>start_time</code></td><td>Unix seconds. The holdout starts here. Must be in the future. <em>Required.</em></td><td><code>settings.start_time</code></td></tr>
+  <tr><td><code>end_time</code></td><td>Unix seconds. The holdout ends here. Must be after <code>start_time</code>. <em>Required.</em></td><td><code>settings.end_time</code></td></tr>
+  <tr><td><code>cooldown_start_time</code></td><td>Optional. If sent, it can't be after <code>start_time</code>, so move it with <code>start_time</code> when you move the start earlier. It doesn't change when geos are held out.</td><td>Never sent</td></tr>
+  <tr><td><code>observation_end_time</code></td><td>Optional. If sent, it can't be before <code>end_time</code>, so move it with <code>end_time</code> when you extend the study. It doesn't change when geos are held out.</td><td>Never sent</td></tr>
+  <tr><td><code>cells</code></td><td>Exactly one cell, as JSON. See <a href="#cell-requirements">Cell requirements</a>. <em>Required.</em></td><td>One cell: <code>cell_name</code>, the ad entities, and <code>settings.holdout_geos</code> as <code>exclusion_geo</code></td></tr>
+  <tr><td><code>objectives</code></td><td>Don't set for {{project}}.</td><td>Never sent</td></tr>
+</table>
+<pre><code class="language-bash">curl -X POST "https://graph.facebook.com/<API_VERSION>/<BUSINESS_ID>/ad_studies" \
+  -F "access_token=$META_ACCESS_TOKEN" \
+  -F "type=GEO_LIFT" \
+  -F "name={{project}} walkthrough" \
+  -F "start_time=1923638400" \
+  -F "end_time=1924848000" \
+  -F 'cells=[{"name": "Geo holdout", "adaccounts": ["<AD_ACCOUNT_ID>"], "exclusion_geo": ["com-2001", "com-2002"]}]'</code></pre>
+<p>This sends the same fields as {{project}}.</p>
+<p>The response holds the new study's ID: <code>{"id": "&lt;STUDY_ID&gt;"}</code>.</p>
+<div class="callout warning">
+  <p><strong>Creating a study publishes it.</strong> There is no separate draft or publish step: the POST runs every check and, if they pass, saves a scheduled study that starts holding out geos at <code>start_time</code>. Ads aren't held out before then, but the study counts toward the overlap and holdout limits for its dates as soon as it exists. To test a request, validate it instead of creating a study.</p>
+</div>
+<p><strong>Check a request without creating it.</strong> Send the same POST with <code>execution_options=["validate_only"]</code>. The API runs every check a real request runs, including permissions, the cell requirements, both holdout limits, overlap with other {{project}} studies and the 180-day limit, and saves nothing. A request that passes returns <code>{"success": true}</code> with no study ID; one that fails returns the same error a real request would. A pass means the request was valid when you sent it: a real request can still fail if something changes first, for example another {{project}} study covers the same ads or <code>start_time</code> passes. <code>validate_only</code> is the only execution option these POSTs accept, and it works only for {{project}} studies. In {{project}}, pass <code>validate=True</code>; see <a href="#validate-a-request">Validate a request</a>.</p>
+<p><strong>Duration.</strong> The holdout window can be at most 180 days. It runs from the earlier of <code>start_time</code> and <code>cooldown_start_time</code> to the later of <code>end_time</code> and <code>observation_end_time</code>. The API checks the limit when the study is created and whenever an update makes the window longer (subcode 1840118).</p>
+
+<h2>Validate a request</h2>
+<p>Nothing prints the full request without sending it. <code>submit_geo_study</code>, <code>update_geo_study</code> and <code>stop_geo_study</code> print each create, update or stop request as they send it, with the token redacted (<code>verbose=True</code>, the default), but not the reads <code>update_geo_study</code> makes. To check a create or update without saving it, pass <code>validate=True</code>:</p>
+<ul>
+  <li><code>submit_geo_study(..., validate=True)</code> and <code>update_geo_study(..., validate=True)</code> send the request with <code>execution_options=["validate_only"]</code>, so the API runs every check and saves nothing (see <a href="#create-over-http">Create over HTTP</a>). A request the API rejects raises the same <code>StudyDeclarationAPIError</code> a real one would.</li>
+  <li><code>submit_geo_study</code> then returns the settings unchanged. <code>update_geo_study</code> reads the study first, so it needs a real study and token, and returns the settings reconciled with the study as currently stored.</li>
+  <li><code>stop_geo_study</code> has no such option: a <code>DELETE</code> takes no execution options.</li>
+  <li>{{project}}'s own checks run before it sends a create or update (<code>update_geo_study</code> reads the study first; see <a href="#checks-and-errors">Checks and errors</a>), so a request they refuse is never sent.</li>
+</ul>
+<p>To get the request body without any call, build the declaration from the settings:</p>
+<pre><code class="language-python">import json
+
+declaration = planned.to_declaration(
+    name="{{project}} walkthrough", cell_name="Geo holdout", adaccounts=["1234567890"]
+)
+payload = declaration.to_payload()  # checks the start and the holdout codes first
+print(json.dumps(payload["cells"]))</code></pre>
+<pre><code class="language-text">[{"name": "Geo holdout", "adaccounts": ["1234567890"], "exclusion_geo": ["com-2001", "com-2002"]}]</code></pre>
+<p><code>payload</code> is the same body <code>submit_geo_study</code> prints and sends, without the token, and without the <code>execution_options</code> that <code>validate=True</code> adds. For curl, send each key as a form field and <code>cells</code> as this JSON. For the Business SDK (install it by following the <a href="https://developers.facebook.com/documentation/business-sdk">official installation instructions</a>), pass the dict as <code>params</code> to <code>Business.create_ad_study</code>:</p>
+<!-- norun -->
+<pre><code class="language-python">from facebook_business.adobjects.business import Business
+from facebook_business.api import FacebookAdsApi
+
+FacebookAdsApi.init(access_token=CONNECTION["access_token"], api_version="v26.0")
+study = Business("1234567890123456").create_ad_study(params=payload)</code></pre>
+
+<h2>Cell requirements</h2>
+<p>A {{project}} study takes exactly one cell. Its holdout is geographic, so the cell must not also hold out users.</p>
+<table>
+  <tr><th>Field</th><th>Requirement</th></tr>
+  <tr><td><code>treatment_percentage</code></td><td><strong>Must be null.</strong> Leave it out.</td></tr>
+  <tr><td><code>control_percentage</code></td><td><strong>Must be null.</strong> Leave it out.</td></tr>
+  <tr><td><code>exclusion_geo</code></td><td>Required and non-empty. Up to 5,000 codes. Under <code>LAUNCH</code> the holdout is every geo that won't see the ads, so a <code>LAUNCH</code> study on ZIP codes can exceed this. See the combined limit below.</td></tr>
+  <tr><td><code>adaccounts</code>, <code>campaigns</code> or <code>adsets</code></td><td>The ad entities the study covers. At least one.</td></tr>
+  <tr><td><code>name</code>, <code>description</code></td><td>Cell name and description.</td></tr>
+</table>
+<p><strong>Combined limit for overlapping studies.</strong> One ad can be in more than one {{project}} study at a time when the studies are set at different levels, for example one on the ad account and one on a campaign. Every code from all of them is then held out for that ad. So the API also limits the total: for each ad, the distinct codes across {{project}} studies whose dates overlap can't exceed 5,000. Codes are counted as written, so a smaller area inside a held-out larger area still counts. The limit applies per ad, not to the business or ad account as a whole. A request over either limit is rejected.</p>
+<p>This cell holds out two Comscore markets. Pass the list as the value of <code>cells</code>. It's a list because the Ad Study API accepts several cells for other study types, but a {{project}} study takes exactly one.</p>
+<pre><code class="language-json">[
+  {
+    "name": "Geo holdout",
+    "description": "US holdout cell",
+    "adaccounts": ["<AD_ACCOUNT_ID>"],
+    "exclusion_geo": ["com-2001", "com-2002"]
+  }
+]</code></pre>
+
+<h2>Exclusion geo codes</h2>
+<p>Each entry in <code>exclusion_geo</code> is a code whose prefix identifies the type of area:</p>
+<table>
+  <tr><th>Prefix</th><th>Area</th><th>Example</th><th>{{package}} level</th></tr>
+  <tr><td><code>com-</code></td><td>Comscore market</td><td><code>com-2001</code> (New York, NY)</td><td><code>COMSCORE_MARKET</code></td></tr>
+  <tr><td><code>r-</code></td><td>US state or region</td><td><code>r-3847</code> (California)</td><td><code>US_STATE</code></td></tr>
+  <tr><td><code>z-&lt;country-code&gt;_</code></td><td>ZIP code</td><td><code>z-1_94101</code> (San Francisco, CA, USA)</td><td><code>US_ZIP_CODE</code>: <code>z-1_</code> and five digits only</td></tr>
+</table>
+<p>Only Comscore markets, US states and US ZIP codes are accepted today. The API rejects a code that is malformed, of another type, or not a real market, state or ZIP code, and the error lists the codes it refused (subcode 1840255). See Meta's <a href="https://www.facebook.com/business/help/613598594743379">list of Comscore market codes</a>.</p>
+<p>{{project}} checks only the form of each code, against the levels in <code>KNOWN_GEO_LEVELS</code>. Whether a code names a real geo, and which levels are accepted, is left to the API.</p>
+<pre><code class="language-python">from {{package}} import KNOWN_GEO_LEVELS, split_geo_codes
+
+print([level.prefix for level in KNOWN_GEO_LEVELS])
+split_geo_codes(["com-2001", "r-3847", "z-1_94101", "2001", "z-94101"])</code></pre>
+<pre><code class="language-text">['com-', 'r-', 'z-1_']
+GeoCodeSplit(well_formed=('com-2001', 'r-3847', 'z-1_94101'), malformed=('2001', 'z-94101'))</code></pre>
+<ul>
+  <li><code>submit_geo_study</code> refuses a malformed code before any call. <code>update_geo_study</code> reads the study first, then refuses a malformed code before it sends the change. Pass <code>levels=[COMSCORE_MARKET]</code> to either to refuse any other kind locally too.</li>
+  <li>A single list can mix types, and the API accepts the mix. Areas at different levels can overlap, though, so analysis then needs <code>allow_mixed_levels=True</code>. We strongly recommend one level per study. Building settings (<code>from_design</code>, <code>from_holdout</code> or <code>from_study</code>), submitting and updating all warn early, with a warning that starts "the study's geo IDs mix the levels".</li>
+</ul>
+
+<h2>Read a study</h2>
+<p><code>read_geo_study</code> returns the stored study and its cell as a <code>GeoStudy</code>. <code>reconcile_settings</code> makes your saved holdout geos and dates follow it, with a canceled study ending at its <code>canceled_time</code>. It warns on each difference, such as a holdout or end changed outside {{project}}. Until a study is declared, there is nothing to read here:</p>
+<pre><code class="language-python">study = None
+if settings.study_id is None:
+    print(
+        "No study was declared, so there is none to read. "
+        "Declare one above."
+    )
+else:
+    study = read_geo_study(settings.study_id, **CONNECTION)
+    settings = reconcile_settings(settings, study)
+study</code></pre>
+<ul class="more-list">
+  <li><details class="more"><summary>What a <code>GeoStudy</code> holds</summary><div class="more-body">A <code>GeoStudy</code> holds <code>study_id</code>, <code>name</code>, <code>description</code>, <code>start_time</code> and <code>end_time</code> (in UTC), <code>canceled_time</code>, <code>updated_time</code>, <code>cell_id</code>, <code>cell_name</code>, <code>holdout_geos</code> (sorted) and <code>ad_entities_count</code>. The ad entities themselves aren't read. Its <code>summary()</code>, also its repr, shows the study, its state and its cell.</div></details></li>
+  <li><details class="more"><summary>When <code>read_geo_study</code> raises</summary><div class="more-body"><code>read_geo_study</code> raises if the study isn't a <code>GEO_LIFT</code> study or doesn't have exactly one cell with an <code>exclusion_geo</code>.</div></details></li>
+  <li><details class="more"><summary>Studies declared outside {{project}}</summary><div class="more-body">For a study declared outside {{project}}, <code>SavedSettings.from_study(study, intervention=...)</code> builds settings from the record and keeps its study ID, so reading and updating work on it.</div></details></li>
+</ul>
+<p>With the Marketing API directly, read the same fields:</p>
+<pre><code class="language-bash"># the study
+curl -H "Authorization: Bearer $META_ACCESS_TOKEN" \
+  "https://graph.facebook.com/<API_VERSION>/<STUDY_ID>?fields=id,name,description,type,start_time,end_time,canceled_time,updated_time"
+
+# the cell, including its holdout geos
+curl -H "Authorization: Bearer $META_ACCESS_TOKEN" \
+  "https://graph.facebook.com/<API_VERSION>/<STUDY_ID>/cells?fields=id,name,exclusion_geo,ad_entities_count"</code></pre>
+<p>A study's state follows from these fields. <code>GeoStudy.state()</code> applies this rule:</p>
+<table>
+  <tr><th>State</th><th>When</th></tr>
+  <tr><td><code>scheduled</code></td><td>Before <code>start_time</code></td></tr>
+  <tr><td><code>running</code></td><td>From <code>start_time</code> until <code>end_time</code></td></tr>
+  <tr><td><code>ended</code></td><td>From <code>end_time</code> on</td></tr>
+  <tr><td><code>canceled</code></td><td>Once <code>canceled_time</code> is set</td></tr>
+</table>
+<p>Apps outside Meta can't read a study that was stopped or turned off: it reads as missing (code 100, subcode 33) rather than as canceled, and <code>read_geo_study</code>'s error says so. After you stop a study, keep the settings <code>stop_geo_study</code> returns.</p>
+
+<h2>Update a study</h2>
+<p><code>update_geo_study</code> changes a submitted study's holdout geos, its start time, its end time, or any of them. It reads the study, sends the change, reads it back, prints <code>STUDY UPDATED</code> with the study's holdout size and dates as the API stored them, and returns settings that match. If the API rejects the read or the update, the error starts <code>Update failed:</code>. With <code>validate=True</code> it reads the study and sends the update with <code>execution_options=["validate_only"]</code>, so the API checks it and changes nothing; the call then returns the settings reconciled with the study as currently stored. It still needs a real study ID and token, so until a study is declared there is nothing to update here:</p>
+<pre><code class="language-python">if settings.study_id is None:
+    print(
+        "No study was declared, so there is none to update. "
+        "Declare one above."
+    )
+else:
+    settings = update_geo_study(
+        settings,
+        **CONNECTION,
+        end_time=END - timedelta(days=2),  # and/or start_time=..., holdout_geos=[...]
+    )</code></pre>
+<p>{{project}} warns, rather than refuses, when a change weakens the analysis. These checks come from {{project}}, not the API:</p>
+<ul>
+  <li>Holdout geos that change after the start switch arms mid-study. The settings record them in <code>switched_geos</code>, and the analysis leaves them out. Holdout geos changed after the end are recorded there too.</li>
+  <li>A holdout change before the start means a design's MDE and power no longer apply; re-run <code>design_geo_study</code>.</li>
+  <li>Shortening the study, by moving <code>end_time</code> earlier or <code>start_time</code> later, lowers power.</li>
+  <li>A saved exposed arm moves with the holdout: geos added to the holdout leave it, and geos removed from the holdout join it.</li>
+  <li>Of these, it refuses only to move the start of a study that has started or was canceled, which the API refuses too, and the end of a study that has ended or was canceled, based on the stored study, since the days after it had no holdout; declare a new study instead.</li>
+</ul>
+<p>It also raises if nothing would change, if a holdout code is malformed, or if a new <code>start_time</code> or <code>end_time</code> is in the past, or the end is not after the start. These checks run after the read and before any change is sent. It never changes the ad entities.</p>
+<p>With the Marketing API directly, POST to the study ID. To change the holdout, pass the cell ID (from <code>GET /&lt;STUDY_ID&gt;/cells</code>) in <code>cells</code>:</p>
+<pre><code class="language-bash">curl -X POST "https://graph.facebook.com/<API_VERSION>/<STUDY_ID>" \
+  -F "access_token=$META_ACCESS_TOKEN" \
+  -F 'cells=[{"id": "<CELL_ID>", "exclusion_geo": ["com-2001", "com-2002", "com-2003"]}]'
+
+# move the end, and observation_end_time with it if the study has one
+curl -X POST "https://graph.facebook.com/<API_VERSION>/<STUDY_ID>" \
+  -F "access_token=$META_ACCESS_TOKEN" \
+  -F "end_time=1924675200" \
+  -F "observation_end_time=1924675200"
+
+# before the study starts, move the start, and cooldown_start_time with it if the study has one
+curl -X POST "https://graph.facebook.com/<API_VERSION>/<STUDY_ID>" \
+  -F "access_token=$META_ACCESS_TOKEN" \
+  -F "start_time=1923724800" \
+  -F "cooldown_start_time=1923724800"</code></pre>
+<ul>
+  <li>Every update runs the same checks as a create: the cell requirements, both holdout limits and the 180-day duration limit. The same checks run if you update the cell directly with <code>POST /&lt;CELL_ID&gt;</code>.</li>
+  <li>To check an update without applying it, add <code>execution_options=["validate_only"]</code> to a POST to the study ID; a request that passes returns <code>{"success": true}</code> and changes nothing. A POST to a cell ID doesn't accept it.</li>
+  <li>A time you change can't be in the past. You can extend or shorten a running study as long as its new <code>end_time</code> is still ahead, but <code>start_time</code> can change only before the study starts.</li>
+  <li>Leave <code>exclusion_geo</code> out of an update to keep the stored holdout. An empty list is rejected as a missing holdout (subcode 1840251).</li>
+  <li>If you change a study through the API rather than {{project}}, reconcile your saved settings: pass the study from <code>read_geo_study</code> to <code>reconcile_settings</code>, or correct them with <code>dataclasses.replace(settings, holdout_geos=..., end_time=...)</code>. A correction by hand doesn't record geos that changed arms after the start: add them to <code>switched_geos</code> so the analysis leaves them out, as <code>reconcile_settings</code> does. For settings built with <code>from_design</code>, which save the exposed arm, pass <code>exposed_geos</code> too, so no geo is in both arms. Then save them with <code>settings.save("study_settings.json")</code>, so the analysis uses the corrected settings.</li>
+  <li>Don't change the analysis specification after the study starts; <code>update_geo_study</code> and <code>reconcile_settings</code> keep it as saved.</li>
+</ul>
+
+<h2>Stop a study</h2>
+<p><code>stop_geo_study</code> stops a study early, returns settings that end at the stop and record it, and prints <code>STUDY STOPPED</code>. Save them: apps outside Meta can't read a stopped study back, so the analysis reads them instead. It has no <code>validate</code> option, since a <code>DELETE</code> takes no execution options: it prints the request and sends it, so run it only to stop the study:</p>
+<!-- norun -->
+<pre><code class="language-python">settings = stop_geo_study(settings, **CONNECTION)
+settings.save("study_settings.json")  # records the stop, which the analysis reads</code></pre>
+<p>With the Marketing API directly, send a DELETE to the study:</p>
+<pre><code class="language-bash">curl -X DELETE "https://graph.facebook.com/<API_VERSION>/<STUDY_ID>" \
+  -H "Authorization: Bearer $META_ACCESS_TOKEN"</code></pre>
+<ul>
+  <li>The API cancels the study and records the request time as its <code>canceled_time</code>, and the study's holdout stops being applied. No cancel reason is needed, and the response is <code>{"success": true}</code>.</li>
+  <li>The settings <code>stop_geo_study</code> returns end at the time of the stop, to the second, and record it as their <code>canceled_time</code>, so the analysis doesn't try to read the study. A stop at or after the saved end keeps the end, and a stop at or before the start means the study never ran, which the analysis refuses. An error from a stop the API rejects starts <code>Stop failed:</code>.</li>
+  <li>If the call gets no response, the study may already be stopped, and apps outside Meta can't read it to check.</li>
+  <li>Without {{project}}, record the stop time in your saved settings, for example with <code>dataclasses.replace(settings, end_time=stopped_at)</code>, so the analysis ends when the study stopped.</li>
+</ul>
+
+<h2>How the holdout is applied</h2>
+<p>The study's holdout is applied in addition to the ad set's own <code>excluded_geo_locations</code>. It never replaces them, and it never edits the ad set.</p>
+<p>While the study is running (<code>start_time</code> &lt;= now &lt; <code>end_time</code>), the cell's <code>exclusion_geo</code> codes are added to each covered ad's delivery targeting when the ad is published to delivery, next to whatever the ad set already excludes. A code the ad set already excludes isn't added twice. The ad set itself isn't modified, so it always shows exactly what the advertiser set.</p>
+<p>Holdout enforcement isn't instant. Schedule <code>start_time</code> with a buffer, or start the analysis a day later with <code>analyze_geo_study(..., treatment_ds=...)</code>, so a partly untreated first day doesn't dilute the effect.</p>
+<p>Check two separate things:</p>
+<ul>
+  <li><strong>The declaration was saved.</strong> The create call returned a study ID, and a read of the study's cells (<code>read_geo_study</code>, or <code>GET /&lt;STUDY_ID&gt;/cells</code>) shows the holdout you sent. This confirms the declaration only, not delivery.</li>
+  <li><strong>The holdout is applied.</strong> After <code>start_time</code>, spend and impressions in the held-out geos should fall to near zero. Check delivery by location in your existing ads reporting. Location breakdowns cover US states and Comscore markets, so a ZIP-code holdout can't be checked this way.</li>
+</ul>
+<p>You can run {{project}} and Conversion Lift on the same campaigns: one holds out geographies and the other holds out people, so they can cover the same ads over the same dates. Two {{project}} studies can share ads only if each is declared at a different level (ad account, campaign or ad set). For more questions, see <a href="faq.html">FAQs</a>.</p>
+
+<h2>Checks and errors</h2>
+<p>{{project}} checks locally only the form of the request and its own rules. The API's rules can change independently of {{project}}, so they are left to the API. <code>submit_geo_study</code> runs its checks before any call. <code>update_geo_study</code> reads the study first, then runs its checks before it sends the change, so whether a study has ended or was canceled comes from the stored study:</p>
+<table>
+  <tr><th>Rule</th><th>{{project}}, before sending</th><th>The API</th></tr>
+  <tr><td>Start in the future, end after the start</td><td>Checked; times must be timezone-aware, in whole seconds</td><td>Checked</td></tr>
+  <tr><td>Holdout codes well-formed, no repeats</td><td>Checked against <code>levels</code></td><td>Malformed codes checked</td></tr>
+  <tr><td>Codes name real geos of an accepted level</td><td>Left to the API</td><td>Checked</td></tr>
+  <tr><td>At most 5,000 codes per cell, and per ad across overlapping studies</td><td>Left to the API</td><td>Checked</td></tr>
+  <tr><td>Holdout window of at most 180 days</td><td>Left to the API</td><td>Checked</td></tr>
+  <tr><td>At least one ad entity</td><td>Checked</td><td>Checked</td></tr>
+  <tr><td>One cell, no percentages</td><td>Always built that way</td><td>Checked</td></tr>
+  <tr><td>Overlapping studies, special ad categories, permissions</td><td>Left to the API</td><td>Checked</td></tr>
+  <tr><td>Settings not yet submitted (create), or holding a study ID (update, stop)</td><td>Checked</td><td></td></tr>
+  <tr><td>Moving the end of a study that has ended or was canceled</td><td>Refused, based on the study as read from the API</td><td></td></tr>
+</table>
+<p>This tries four requests {{project}} can reject locally and two it can't. None of them reaches the API: <code>submit</code> passes <code>validate=True</code> and is refused before any call, and <code>build</code> runs the same checks with <code>to_payload</code>, which sends nothing:</p>
+<pre><code class="language-python">from dataclasses import replace
+
+
+def check(label, make):
+    try:
+        make()
+        print(f"accepted  {label}")
+    except (ValueError, TypeError) as e:
+        print(f"rejected  {label}: {e}")
+
+
+def submit(settings=planned, **changes):
+    submit_geo_study(settings, **{**SUBMIT, "validate": True, "verbose": False, **changes})
+
+
+def build(settings):
+    settings.to_declaration(
+        name="{{project}} walkthrough", cell_name="Geo holdout", adaccounts=["1234567890"]
+    ).to_payload()
+
+
+past = datetime(2020, 1, 1, tzinfo=PACIFIC)
+many = [f"z-1_{i:05d}" for i in range(6000)]
+check("start in the past", lambda: submit(replace(planned, start_time=past)))
+check("malformed code", lambda: submit(replace(planned, holdout_geos=["2001"])))
+check("repeated code", lambda: submit(replace(planned, holdout_geos=["com-2001"] * 2)))
+check("no ad entity", lambda: submit(adaccounts=[]))
+check("6,000 codes", lambda: build(replace(planned, holdout_geos=many)))
+check("300-day study", lambda: build(replace(planned, end_time=START + timedelta(days=300))))</code></pre>
+<ul>
+  <li>The first four print <code>rejected</code> with a <code>ValueError</code> message: the start "must be in the future to declare the study", "1 holdout codes are malformed", "`holdout_geos` repeats ['com-2001']", and "the cell needs at least one ad account, campaign or ad set". A repeated code is refused as soon as the settings are built.</li>
+  <li>The last two print <code>accepted</code> because {{project}} doesn't reject a holdout for its size or a study for its length. Only <code>from_design</code> and <code>from_holdout</code> warn about a holdout of more than 5,000 geos, and these settings are built with <code>replace</code>. The API rejects both: with your own IDs and token, <code>submit_geo_study(..., validate=True)</code> gets the API's error without creating a study.</li>
+</ul>
+<p>A failed call raises <code>StudyDeclarationAPIError</code> with the API's <code>message</code>, <code>code</code>, <code>error_subcode</code>, <code>fbtrace_id</code> and <code>error_data</code> (such as the rejected geo codes or the ads already in another study). The {{project}} errors return <code>code</code> 100 with the subcodes below. For each, the message ends with a plain-language <code>hint</code> on what to do:</p>
+<table>
+  <tr><th>Subcode</th><th>Cause</th></tr>
+  <tr><td>1840251</td><td>The cell has no holdout geos</td></tr>
+  <tr><td>1840252</td><td>The cell has a user holdout (treatment or control percentage set)</td></tr>
+  <tr><td>1840253</td><td>More than one cell</td></tr>
+  <tr><td>1840014</td><td>The cell has no ad account, campaign or ad set</td></tr>
+  <tr><td>1840254</td><td>The study must be set on ad accounts (returned only while the API restricts {{project}} studies to ad accounts)</td></tr>
+  <tr><td>1840255</td><td>A holdout code isn't accepted; <code>error_data</code> lists them</td></tr>
+  <tr><td>1840012</td><td>A time is in the past</td></tr>
+  <tr><td>1840010, 1840007, 1840009</td><td>Times out of order: the start isn't before the end, <code>cooldown_start_time</code> is after the start, or <code>observation_end_time</code> is before the end</td></tr>
+  <tr><td>1840118</td><td>The holdout window is longer than 180 days</td></tr>
+  <tr><td>1840001</td><td>Some of the study's ad accounts, campaigns or ad sets are already named in another {{project}} study over these dates</td></tr>
+  <tr><td>1840267</td><td>More than 5,000 distinct codes for one ad across overlapping studies</td></tr>
+  <tr><td>1840257</td><td>Housing, employment, credit, or financial products and services ads</td></tr>
+</table>
+<p>More than 5,000 codes in one cell returns code 105, <code>param cells[0][exclusion_geo] has too many elements</code>, with no subcode; {{package}} rewrites it as <code>the holdout is too large for one study</code> with the holdout's size. A token without <code>ads_management</code> gets a generic invalid-request error that doesn't name the missing permission. <a href="troubleshooting.html#validation-errors">Troubleshooting</a> has the full table with fixes, and <a href="troubleshooting.html#other-api-failures">Other API failures</a> covers permissions, retries and timeouts.</p>
+<div class="callout note"><p>In a script, put this code under <code>if __name__ == "__main__":</code>. {{project}} runs its inference in worker processes that re-import the script, and a real submit, update or stop refuses to run in one: it raises <code>RuntimeError</code> and sends nothing. Notebooks don't need this.</p></div>
+
+<h2>Supported in this release</h2>
+<table>
+  <tr><th>Area</th><th>Supported</th><th>Not supported in this release</th></tr>
+  <tr><td>API geographies</td><td>US Comscore markets (<code>com-</code>), US states (<code>r-</code>), US ZIP codes (<code>z-1_</code>)</td><td>Areas outside the US</td></tr>
+  <tr><td>Cells</td><td>Exactly one per study</td><td>Multi-cell studies</td></tr>
+  <tr><td>Ad entities</td><td>Ad accounts, campaigns and ad sets; at least one per study</td><td></td></tr>
+  <tr><td>Holdout size</td><td>Up to 5,000 codes per cell, and up to 5,000 distinct codes per ad across {{project}} studies whose dates overlap</td><td>More than 5,000 codes in a cell, or more than 5,000 combined for any ad</td></tr>
+  <tr><td>Duration</td><td>Up to 180 days</td><td>Longer holdout windows</td></tr>
+  <tr><td>Ad categories</td><td>Standard ads</td><td>Housing, employment, credit, and financial products and services ads</td></tr>
+  <tr><td>Concurrency</td><td>{{project}} studies on different ads; a {{project}} study and a Conversion Lift study on the same ads</td><td>Two {{project}} studies on the same ads, unless they are set at different levels (for example, one on the ad account and one on a campaign)</td></tr>
+  <tr><td>Study fields</td><td>One cell with <code>exclusion_geo</code>; <code>treatment_percentage</code> and <code>control_percentage</code> left null</td><td>Objectives, and user holdouts set by percentage</td></tr>
+  <tr><td>Validation</td><td>In the API: <code>execution_options=["validate_only"]</code> on a create or update runs every check and saves nothing. In {{package}}: <code>submit_geo_study</code> and <code>update_geo_study</code> take <code>validate=True</code>, which sends the request that way</td><td>Validating a stop (<code>DELETE</code>) or a POST to a cell ID; <code>stop_geo_study</code> has no validate option</td></tr>
+  <tr><td>Treatment confirmation</td><td>Reading the study back confirms the declaration only, not that delivery has changed</td><td>Per-ad-set treatment status, webhooks</td></tr>
+  <tr><td>Results from the API</td><td>None: analyze your own geo-by-day outcomes</td><td>Per-geo delivery or results through the API</td></tr>
+</table>
+<p>The API is US-focused in this release. {{project}}'s analysis works on any geo-by-day panel, in any market; see <a href="analyze-results.html">Analyze results</a>. <a href="use-cases.html#supported-in-this-release">Use cases</a> has the same table with the analysis rows.</p>
+
+<h2 id="geolift-function-reference">{{package}} function reference</h2>
+<p>The Study Declaration API's {{package}} functions, with their arguments and errors. Each sends the request shown above for its task. The settings they take and return are <a href="api-reference.html#settings"><code>SavedSettings</code></a>, in the <a href="api-reference.html">design and analysis reference</a>. Import every name below from <code>{{package}}</code>.</p>
+
+<h3>Public names</h3>
+<table class="params">
+  <tr><th>Module</th><th>Names</th></tr>
+  <tr><td><a href="declaration-api.html#declaration">declaration</a></td><td><code>StudyDeclaration</code>, <code>StudyCell</code>, beside <a href="api-reference.html#settings"><code>SavedSettings</code></a></td></tr>
+  <tr><td><a href="declaration-api.html#submit-read-update-stop">submission</a></td><td><code>Connection</code>, <code>SubmitArgs</code>, <code>submit_geo_study</code>, <code>read_geo_study</code>, <code>GeoStudy</code>, <code>reconcile_settings</code>, <code>update_geo_study</code>, <code>stop_geo_study</code>, <code>StudyDeclarationAPIError</code></td></tr>
+  <tr><td><a href="declaration-api.html#geo-code-helpers">geo</a></td><td><code>GeoLevel</code>, <code>COMSCORE_MARKET</code>, <code>US_STATE</code>, <code>US_ZIP_CODE</code>, <code>KNOWN_GEO_LEVELS</code>, <code>geo_level</code>, <code>known_levels</code>, <code>split_geo_codes</code>, <code>GeoCodeSplit</code>, <code>check_holdout_codes</code></td></tr>
+</table>
+
+<h3>Declaration</h3>
+<p><a href="api-reference.html#settings"><code>SavedSettings.to_declaration</code></a> builds the declaration from your settings, and <code>submit_geo_study</code> sends it.</p>
+<div class="api"><div class="sig">{{package}}.<span class="name">StudyDeclaration</span>(*, name, start_time, end_time, cell, description=None)</div><div class="body">
+<p>A <code>GEO_LIFT</code> ad study, mirroring the body of <code>POST /&lt;BUSINESS_ID&gt;/ad_studies</code>. It holds exactly one cell, and takes no treatment or control percentages and no objectives.</p>
+<table class="params">
+  <tr><th>Method</th><th>Description</th></tr>
+  <tr><td>to_payload</td><td><code>to_payload(*, now=None, levels=KNOWN_GEO_LEVELS)</code>: the POST parameters, after checking that the start is in the future and every <code>exclusion_geo</code> code is well-formed for one of <code>levels</code>, without repeats; raises <code>ValueError</code> otherwise. Pass the dict as <code>params</code> to the Business SDK's <code>Business.create_ad_study</code>, or for curl send each key as a form field and <code>cells</code> as JSON.</td></tr>
+  <tr><td>to_dict, to_json</td><td>The same parameters without the checks. Save <code>to_json()</code> beside the settings as a record of what you submitted.</td></tr>
+  <tr><td>from_dict</td><td><code>StudyDeclaration.from_dict(params)</code> reads <code>to_dict()</code> output or a hand-written payload with Unix timestamps. Rejects objectives, percentages, unknown fields, and anything but one cell.</td></tr>
+</table>
+<p>{{package}} never sends <code>cooldown_start_time</code> or <code>observation_end_time</code>, which the API treats as optional, and <code>from_dict</code> refuses them like any field it doesn't know.</p>
+</div></div>
+
+<div class="api"><div class="sig">{{package}}.<span class="name">StudyCell</span>(*, name, exclusion_geo, adaccounts=(), campaigns=(), adsets=(), description=None)</div><div class="body">
+<p>The study's one cell: its holdout geos and the ad entities it covers, as strings. It needs at least one holdout geo and at least one ad account, campaign or ad set. <code>to_dict()</code> gives the cell as the API takes it.</p>
+</div></div>
+
+<h3>Submit, read, update, stop</h3>
+<p>These functions send their requests over HTTPS with the Python standard library, so the Business SDK isn't needed. Each write is reported on stdout with the access token redacted, and a submit, update or stop the API accepts is confirmed there with <code>STUDY SUBMITTED</code>, <code>STUDY UPDATED</code>, <code>STUDY STOPPED</code> or <code>VALIDATED</code>. All go through the <code>{{package}}.report</code> logger at INFO, where you can silence or capture them. The token is never reported, stored or returned. The sections above cover the HTTP calls themselves.</p>
+
+<div class="api"><div class="sig">{{package}}.<span class="name">Connection</span>(*, access_token, api_version, timeout)</div><div class="body">
+<p>A typed dict of the token and API settings that <code>submit_geo_study</code>, <code>read_geo_study</code>, <code>update_geo_study</code> and <code>stop_geo_study</code> all take, to unpack into them with <code>**</code>; <code>analyze_geo_study</code> takes it as <code>connection=</code>. Only <code>access_token</code> is required. The defaults are defined by the functions: <code>api_version="v26.0"</code> and <code>timeout=30.0</code> seconds.</p>
+</div></div>
+
+<div class="api"><div class="sig">{{package}}.<span class="name">SubmitArgs</span>(*, access_token, api_version, timeout, business_id, name, cell_name, adaccounts, campaigns, adsets, description, levels, validate, verbose)</div><div class="body">
+<p>A typed dict of every keyword argument of <code>submit_geo_study</code>: the <code>Connection</code> keys plus the rest. <code>business_id</code>, <code>name</code> and <code>cell_name</code> are required. The defaults are defined by the function.</p>
+</div></div>
+
+<p>The examples in this section share this setup. It builds the settings for a two-geo GO_DARK study, with placeholder IDs and token. Declaring needs your own, so <code>ready_to_submit</code> stays <code>False</code>:</p>
+<pre><code class="language-python">from datetime import datetime
+from zoneinfo import ZoneInfo
+
+from {{package}} import Connection, Intervention, SavedSettings, SubmitArgs, submit_geo_study
+
+CONNECTION = Connection(access_token="<ACCESS_TOKEN>")  # api_version="v26.0", timeout=30.0
+SUBMIT = SubmitArgs(
+    **CONNECTION,
+    business_id="1234567890123456",  # placeholder: your business ID
+    name="{{project}} walkthrough",
+    cell_name="Geo holdout",
+    adaccounts=["1234567890"],  # placeholder: your ad account IDs
+    validate=True,  # the API checks the study and saves nothing; remove to declare it
+)
+PACIFIC = ZoneInfo("America/Los_Angeles")
+START = datetime(2030, 12, 16, tzinfo=PACIFIC)  # midnight Pacific
+END = datetime(2030, 12, 30, tzinfo=PACIFIC)  # midnight Pacific, exclusive
+
+planned = SavedSettings.from_holdout(
+    # Comscore markets here; US states (r-) and ZIP codes (z-1_) work too. Mixing
+    # levels works, but we advise against it: analysis then needs allow_mixed_levels.
+    holdout_geos=["com-2001", "com-2002"],
+    start_time=START,
+    end_time=END,
+    intervention=Intervention.GO_DARK,
+)
+# With your own IDs and token in SUBMIT, set ready_to_submit = True to declare it:
+ready_to_submit = False
+if ready_to_submit:
+    settings = submit_geo_study(planned, **SUBMIT)
+else:
+    settings = planned
+settings</code></pre>
+<p><code>settings</code> is <code>planned</code>, so the last line of its summary reads <code>not submitted</code> for the study ID. With your IDs and token in <code>SUBMIT</code> and <code>ready_to_submit = True</code>, the call prints the POST with <code>"access_token": "&lt;redacted&gt;"</code> and sends it with <code>execution_options=["validate_only"]</code>. The API checks the request and saves nothing, and the call returns the settings unchanged. Remove <code>validate=True</code> to declare the study.</p>
+
+<div class="api"><div class="sig">{{package}}.<span class="name">submit_geo_study</span>(settings, *, business_id, access_token, name, cell_name, adaccounts=(), campaigns=(), adsets=(), description=None, api_version="v26.0", levels=KNOWN_GEO_LEVELS, validate=False, verbose=True, timeout=30.0)</div><div class="body">
+<p>Declares the study with <code>POST /&lt;BUSINESS_ID&gt;/ad_studies</code> and returns the settings with <code>study_id</code> set. It builds the declaration with <code>settings.to_declaration</code> and checks it with <code>to_payload</code>. Creating the study publishes it. With <code>validate=True</code> it sends the request with <code>execution_options=["validate_only"]</code>, so the API runs every check and saves nothing, and it returns the settings unchanged. <code>verbose=False</code> prints nothing. <code>levels</code> sets which code formats pass the local check; the API decides which levels and how many codes it accepts.</p>
+<p><strong>Raises</strong> <code>ValueError</code> if the settings already hold a study ID, an argument is empty or malformed, or the declaration fails a <code>to_payload</code> check. <code>StudyDeclarationAPIError</code> if the call fails, returns no study ID (no success on a validation), or gets no response; in the last case a created study may already exist, so check before retrying, while a validation saved nothing and can be retried. <code>RuntimeError</code> if a call that isn't a validation runs in a worker process that re-ran your script; nothing is sent. <strong>Warns</strong> when the holdout and saved exposed geos mix known levels.</p>
+</div></div>
+
+<div class="api"><div class="sig">{{package}}.<span class="name">read_geo_study</span>(study_id, *, access_token, api_version="v26.0", timeout=30.0)</div><div class="body">
+<p>Reads a study as the API stores it, using <code>GET /&lt;STUDY_ID&gt;</code> and <code>GET /&lt;STUDY_ID&gt;/cells</code> with the token in the <code>Authorization</code> header. Writes and prints nothing. Returns a <code>GeoStudy</code>.</p>
+<p><strong>Raises</strong> <code>ValueError</code> for an empty or malformed argument, or a study that isn't <code>GEO_LIFT</code>. <code>StudyDeclarationAPIError</code> if a call fails or gets no response, or the study doesn't have exactly one cell with an <code>exclusion_geo</code>. Apps outside Meta can't read a study that was stopped or turned off. It reads as missing, and the error's hint says so.</p>
+</div></div>
+
+<div class="api"><div class="sig">{{package}}.<span class="name">GeoStudy</span></div><div class="body">
+<p>A study as the API stores it, returned by <code>read_geo_study</code>.</p>
+<table class="params">
+  <tr><th>Field or method</th><th>Description</th></tr>
+  <tr><td>study_id, name, description</td><td>The study's ID, name and description.</td></tr>
+  <tr><td>start_time, end_time</td><td>Study start and end, in UTC; the end is exclusive.</td></tr>
+  <tr><td>canceled_time, updated_time</td><td>When the study was canceled, if the API reports it, and when it last changed.</td></tr>
+  <tr><td>cell_id, cell_name</td><td>The ID and name of the study's one cell.</td></tr>
+  <tr><td>holdout_geos</td><td>The cell's <code>exclusion_geo</code>, sorted.</td></tr>
+  <tr><td>ad_entities_count</td><td>How many ad entities the cell covers, when the API returns it. The entities themselves aren't read.</td></tr>
+  <tr><td>state(now=None)</td><td><code>"scheduled"</code> before the start, <code>"running"</code> until the end, <code>"ended"</code> after it, and <code>"canceled"</code> once <code>canceled_time</code> is set; <code>now</code> defaults to the current time.</td></tr>
+  <tr><td>analysis_end()</td><td>The end the analysis reads: <code>end_time</code>, or an earlier <code>canceled_time</code>. Raises <code>ValueError</code> if the study was canceled before it started.</td></tr>
+  <tr><td>summary(now=None)</td><td>Plain text, also the repr: the study ID and name; its state at <code>now</code>, the current time by default; start and end, in UTC with the end exclusive; the cancellation when set; the last update; the cell; the holdout geos; and the ad entity count when the API returns it.</td></tr>
+</table>
+</div></div>
+
+<div class="api"><div class="sig">{{package}}.<span class="name">reconcile_settings</span>(settings, study)</div><div class="body">
+<p>Returns the settings corrected to the stored study in <code>study</code>, a <code>GeoStudy</code>. The holdout geos and dates follow the study, and a canceled study ends at its <code>canceled_time</code>. A saved exposed arm moves with the holdout, and the specification is kept. Each difference warns. If the holdout differs and the study was last updated after its start, the changed geos go in <code>switched_geos</code>, which the analysis leaves out. Returns <code>settings</code> itself when nothing differs.</p>
+<p><strong>Raises</strong> <code>ValueError</code> if the settings are for another study, or the study was canceled before it started.</p>
+</div></div>
+
+<p>Reading the study back reuses <code>CONNECTION</code>. No study was declared above, so this guard skips the read:</p>
+<pre><code class="language-python">from {{package}} import read_geo_study, reconcile_settings
+
+if settings.study_id is None:
+    print("No study was declared, so there is none to read.")
+else:
+    study = read_geo_study(settings.study_id, **CONNECTION)
+    settings = reconcile_settings(settings, study)</code></pre>
+
+<div class="api"><div class="sig">{{package}}.<span class="name">update_geo_study</span>(settings, *, access_token, holdout_geos=None, start_time=None, end_time=None, levels=KNOWN_GEO_LEVELS, api_version="v26.0", validate=False, verbose=True, timeout=30.0, now=None)</div><div class="body">
+<p>Changes a submitted study's holdout geos, start, end or any of them, and returns settings that match what the API stored. It reads the study, reconciles the settings with it, sends <code>POST /&lt;STUDY_ID&gt;</code> with the change, reads the study back and reconciles again. A saved exposed arm moves with the holdout. <code>validate=True</code> still reads the study, so it needs a real study ID and token. It then sends the change with <code>execution_options=["validate_only"]</code>, so the API checks it and changes nothing, and returns the reconciled settings. <code>now</code> is for tests and validations; leave it unset for a real update.</p>
+<p>It warns rather than refuses when a change weakens the analysis. Holdout geos changed after the start go in <code>switched_geos</code>. A holdout change before the start means a design's MDE no longer applies. A shorter study, from an earlier end or a later start, lowers power. A new holdout that mixes known levels will need <code>allow_mixed_levels=True</code>.</p>
+<p><strong>Raises</strong> <code>ValueError</code> if the settings hold no study ID, nothing would change, an argument is malformed, the start of a study that has started or was canceled would move, the end of a study that has ended or was canceled would move, or the study was canceled before it started. <code>StudyDeclarationAPIError</code> if a call fails, a validation returns no success, or a call gets no response; an update that got no response may still have been applied, so read the study before retrying, while a validation saved nothing. <code>RuntimeError</code> if a call that isn't a validation runs in a worker process; nothing is read or sent.</p>
+</div></div>
+
+<div class="api"><div class="sig">{{package}}.<span class="name">stop_geo_study</span>(settings, *, access_token, api_version="v26.0", verbose=True, timeout=30.0, now=None)</div><div class="body">
+<p>Stops a submitted study early with <code>DELETE /&lt;STUDY_ID&gt;</code> and returns the settings recording the stop as their <code>canceled_time</code>, ending at it when it falls between their start and saved end, and prints <code>STUDY STOPPED</code>. Apps outside Meta can't read a stopped study, so it isn't read back, and the analysis doesn't read it either. Save the returned settings, since they are what the analysis reads. A stop at or before the start means the study never ran, which the analysis refuses. There is no <code>validate</code> option, so the call always sends the <code>DELETE</code>; <code>now</code> is for tests. If the API rejects the stop, the error's text starts with <code>Stop failed:</code>.</p>
+<p><strong>Raises</strong> <code>ValueError</code> if the settings hold no study ID or an argument is malformed. <code>StudyDeclarationAPIError</code> if the call fails, returns something other than success, or gets no response. <code>RuntimeError</code> if the call runs in a worker process.</p>
+</div></div>
+
+<div class="api"><div class="sig">{{package}}.<span class="name">StudyDeclarationAPIError</span>(message, *, code=None, error_subcode=None, fbtrace_id=None, error_data=None, hint=None)</div><div class="body">
+<p>A <code>RuntimeError</code> raised when a Study Declaration API call fails or returns an unexpected body. Its attributes are <code>message</code>, <code>code</code>, <code>error_subcode</code>, <code>fbtrace_id</code> (the trace ID to include when you report the error; see <a href="faq.html#where-do-i-get-support">Where do I get support?</a>), <code>error_data</code> (as sent, such as the rejected geo codes or the ads already in another study) and <code>hint</code>. For a known {{project}} error subcode, or a study that reads as missing, <code>hint</code> says in plain words what went wrong and what to do, and the message ends with it. When the API rejects a holdout as too large for one study (code 105), <code>submit_geo_study</code> and <code>update_geo_study</code> replace its message with <code>the holdout is too large for one study</code> and the holdout's size. See <a href="troubleshooting.html">Troubleshooting</a>.</p>
+</div></div>
+
+<h3>Geo code helpers</h3>
+<p>A geo code is a prefix naming the level plus an ID, such as <code>com-2001</code> for a Comscore market or <code>r-3847</code> for a US state. {{project}} checks only that a code is well-formed, and only where a holdout is declared or updated. Whether a code names a real geo, and which levels and how many codes a study may use, is determined by the Study Declaration API. It refuses a code it doesn't accept, and <code>StudyDeclarationAPIError</code> explains why. The analysis accepts any string geo IDs.</p>
+<table class="params">
+  <tr><th>Name</th><th>Description</th></tr>
+  <tr><td>GeoLevel</td><td><code>GeoLevel(name, prefix, id_pattern)</code>: a level whose codes are <code>prefix</code> followed by an ID that fully matches the regular expression <code>id_pattern</code>. <code>level.matches(code)</code> tests one code. Pass your own levels to any <code>levels</code> argument.</td></tr>
+  <tr><td>COMSCORE_MARKET</td><td><code>GeoLevel("Comscore market", "com-", r"[0-9]+")</code>, e.g. <code>com-2001</code></td></tr>
+  <tr><td>US_STATE</td><td><code>GeoLevel("US state", "r-", r"[0-9]+")</code>, e.g. <code>r-3847</code></td></tr>
+  <tr><td>US_ZIP_CODE</td><td><code>GeoLevel("US ZIP code", "z-1_", r"[0-9]{5}")</code>, e.g. <code>z-1_94101</code></td></tr>
+  <tr><td>KNOWN_GEO_LEVELS</td><td><code>(COMSCORE_MARKET, US_STATE, US_ZIP_CODE)</code>, the default for every <code>levels</code> argument.</td></tr>
+  <tr><td>geo_level</td><td><code>geo_level(code, levels=KNOWN_GEO_LEVELS)</code>: the level a code belongs to, or None when it is malformed or not a string.</td></tr>
+  <tr><td>known_levels</td><td><code>known_levels(codes, levels=KNOWN_GEO_LEVELS)</code>: the distinct known levels among <code>codes</code>, sorted by name. Codes of no known level are ignored.</td></tr>
+  <tr><td>split_geo_codes</td><td><code>split_geo_codes(codes, levels=KNOWN_GEO_LEVELS)</code>: a <code>GeoCodeSplit</code> of the codes.</td></tr>
+  <tr><td>GeoCodeSplit</td><td><code>GeoCodeSplit(well_formed, malformed)</code>: codes of a known level, and everything else, including non-strings, each in input order.</td></tr>
+</table>
+
+<div class="api"><div class="sig">{{package}}.<span class="name">check_holdout_codes</span>(codes, levels=KNOWN_GEO_LEVELS)</div><div class="body">
+<p>Checks a holdout list before it is declared and returns the codes. Raises <code>ValueError</code> if the list is empty, repeats a code, or holds a code that isn't well-formed for one of <code>levels</code>. Levels may mix. It doesn't count the codes: the limit is the API's.</p>
+</div></div>
+

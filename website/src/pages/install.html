@@ -1,0 +1,129 @@
+<!-- title: Install -->
+<!-- description: Install the {{package}} Python package, check that it works, and set up Marketing API access for declaring and managing studies on Meta. -->
+
+<p class="release">Current release: <strong>{{package}} {{version}}</strong></p>
+
+<p>Design and analysis run on your machine and need only the package. To declare or manage a study on Meta, you also need Marketing API access.</p>
+<p>{{project}} is one Python package, <code>{{package}}</code>, with the complete geo workflow: optional study design, study declaration on Meta, and analysis. Its estimators ship inside it, so there is no separate estimator library to install. <code>submit_geo_study</code> sends its Study Declaration API requests with the Python standard library, so the Facebook Business SDK isn't required.</p>
+
+<h2>Requirements</h2>
+<table>
+  <tr><th>Requirement</th><th>Details</th></tr>
+  <tr><td>Python</td><td>Tested on 3.11 to 3.14. On 3.15, installing builds cvxpy and osqp from source until they publish Python 3.15 wheels.</td></tr>
+  <tr><td>Dependencies</td><td>cvxpy, numpy, pandas, plotly, scikit-learn, scipy, statsmodels and threadpoolctl. Installed automatically.</td></tr>
+  <tr><td>Hardware</td><td>Runs on a laptop. No GPU is needed.</td></tr>
+  <tr><td>License</td><td>MIT</td></tr>
+  <tr><td>Source</td><td><a href="{{repo_url}}">github.com/facebookincubator/GeoLift</a></td></tr>
+</table>
+
+<h2>Install the package</h2>
+<pre><code class="language-bash">python3 -m venv .venv
+source .venv/bin/activate          # Windows: .venv\Scripts\activate
+python3 -m pip install --upgrade pip
+python3 -m pip install {{pip_name}}</code></pre>
+<div class="callout note"><p>On macOS with Python from python.org, run <code>Install Certificates.command</code> once, from your version's folder in <code>/Applications</code> (for example <code>/Applications/Python 3.14/</code>). Otherwise submitting a study fails with <code>CERTIFICATE_VERIFY_FAILED</code>.</p></div>
+<p>This installs <code>{{package}}</code> and plotly for interactive plots. To also save plots as image files, install the <code>plots</code> extra, which adds kaleido:</p>
+<pre><code class="language-bash">python3 -m pip install "{{pip_name}}[plots]"</code></pre>
+<p>Some <a href="api-reference.html#advanced-fit-models-directly">advanced models</a> (DID, staggered DID, and SDID or GSDID with covariates) also need linearmodels, from the <code>panel</code> extra: <code>pip install "{{pip_name}}[panel]"</code>. The geo workflow doesn't.</p>
+
+<h2>Check that it works</h2>
+<p>Print the version, then run the <a href="quickstart.html">quick start</a>'s setup. It sends nothing and needs no real IDs or token. Declaring needs your own, so <code>ready_to_submit</code> stays <code>False</code> and the code shows the planned settings.</p>
+<pre><code class="language-python">from datetime import datetime
+from zoneinfo import ZoneInfo
+
+import {{package}}
+from {{package}} import Connection, Intervention, SavedSettings, SubmitArgs, submit_geo_study
+
+print({{package}}.__version__)
+
+CONNECTION = Connection(access_token="<ACCESS_TOKEN>")
+SUBMIT = SubmitArgs(
+    **CONNECTION,
+    business_id="1234567890123456",  # placeholder
+    name="{{project}} walkthrough",
+    cell_name="Geo holdout",
+    adaccounts=["1234567890"],  # placeholder
+    validate=True,  # the API checks the study and saves nothing; remove to declare it
+)
+PACIFIC = ZoneInfo("America/Los_Angeles")
+START = datetime(2030, 12, 16, tzinfo=PACIFIC)  # midnight Pacific
+END = datetime(2030, 12, 30, tzinfo=PACIFIC)  # midnight Pacific, exclusive
+
+planned = SavedSettings.from_holdout(
+    # Comscore markets here; US states (r-) and ZIP codes (z-1_) work too. Mixing
+    # levels works, but we advise against it: analysis then needs allow_mixed_levels.
+    holdout_geos=["com-2001", "com-2002"],
+    start_time=START,
+    end_time=END,
+    intervention=Intervention.GO_DARK,
+)
+# With your own IDs and token in SUBMIT, set ready_to_submit = True to declare it:
+ready_to_submit = False
+if ready_to_submit:
+    settings = submit_geo_study(planned, **SUBMIT)
+else:
+    settings = planned
+print(settings)</code></pre>
+<p>It prints the version (<code>{{version}}</code> for this release), then the planned settings' summary: the two holdout geos, the start and end in UTC, and <code>not submitted</code> for the study ID.</p>
+<p>To check the analysis too, analyze those settings on the simulated panel that ships with {{package}}, with the holdout's conversions 10% lower from the study's start:</p>
+<pre><code class="language-python">from {{package}} import ALL_OTHER_GEOS, Columns, analyze_geo_study
+from {{package}}.datasets import simulate_lift, simulated_example_panel
+
+COLUMNS = Columns(outcome_var="conversions", geo_var="geo", date_var="date")
+panel = simulated_example_panel()
+outcomes = simulate_lift(panel, settings.holdout_geos, "2030-12-16", lift=-0.10)
+analysis = analyze_geo_study(outcomes, settings, exposed=ALL_OTHER_GEOS, **COLUMNS)
+print(analysis)</code></pre>
+<p>A <code>Fit</code> row reading <code>succeeded</code> on the summary's first line means the estimator and its solver work. The relative effect is about -11%, with a 95% interval that includes the simulated -10%. The fit takes well under a minute on a laptop.</p>
+<div class="callout note"><p>In a script, put this code under <code>if __name__ == "__main__":</code>. {{project}} runs its inference in worker processes that re-import the script, and a real submit, update or stop refuses to run in one. Notebooks don't need this.</p></div>
+
+<h2>Set up Marketing API access</h2>
+<p><strong>Skip this section if you only analyze data.</strong> You need it only to declare, validate, read, update or stop studies. Those steps use the Study Declaration API, which sends its requests to Meta's Marketing API. The function <code>submit_geo_study</code> needs a business ID, an access token, a study name and cell name, and the ad accounts, campaigns or ad sets the study covers. Installing {{package}} doesn't grant API access. If you already use the Marketing API, confirm that your token has <code>ads_management</code> and can manage every ad account in the study (see below), then go to the <a href="quickstart.html">quick start</a>.</p>
+
+<h3>One-time prerequisites</h3>
+<ol>
+  <li>Register an app and configure Marketing API access, following the <a href="https://github.com/facebook/facebook-python-business-sdk#pre-requisites">Business SDK prerequisites</a> and the <a href="https://developers.facebook.com/docs/business-sdk/getting-started">getting-started guide</a>.</li>
+  <li>Get a user or system-user access token, grant it the permissions below, and give it access to the business and every ad account in scope. See the <a href="https://developers.facebook.com/docs/facebook-login/access-tokens">access-token guide</a>. Don't put tokens or app secrets in source control.</li>
+  <li>Check permissions. Study calls use standard Marketing API access, with no {{project}}- or Lift-specific app permission:
+    <ul>
+      <li>The access token needs the <code>ads_management</code> permission.</li>
+      <li>The app needs full Marketing API access: a live app approved for the Marketing API Access Tier in App Review. With limited access, calls work only for people with a role on the app and for assets of the app's own business.</li>
+      <li>The person or system user behind the token needs the Admin or Advertiser role on every ad account in the study. Analyst (view-only) access isn't enough.</li>
+      <li>Changing or stopping a study later needs that access to every ad account already in it, and permission to edit the study, for example as its creator or an admin of its business.</li>
+    </ul>
+  </li>
+  <li>Choose a business ID, the ad accounts, the holdout geo codes, and future start and end dates.</li>
+</ol>
+
+<h3>Graph API version</h3>
+<p>{{project}} calls Graph API <code>v26.0</code> by default. <code>v23.0</code> is deprecated for {{project}} study creation. To use another version, set <code>api_version</code> on the <code>Connection</code> that every call takes:</p>
+<pre><code class="language-python">CONNECTION = Connection(
+    access_token="<ACCESS_TOKEN>",
+    api_version="v26.0",  # the default
+    timeout=30.0,  # seconds to wait for each call, the default
+)</code></pre>
+
+<h3>Choose how to submit</h3>
+<p>The simplest path is <code>submit_geo_study</code>, as in the <a href="quickstart.html">quick start</a>. It needs no Business SDK. curl and the Python Business SDK also work. <a href="declaration-api.html">Study Declaration API</a> shows the direct calls, and the SDK has its own <a href="https://developers.facebook.com/documentation/business-sdk">installation instructions</a>.</p>
+
+<h3>Check access without creating a study</h3>
+<p>Set <code>META_ACCESS_TOKEN</code>, <code>META_API_VERSION</code> (with the leading <code>v</code>, for example <code>v26.0</code>) and <code>AD_ACCOUNT_ID</code> in your environment. This GET reads an ad account; it doesn't schedule a holdout:</p>
+<pre><code class="language-bash">curl --silent --show-error --fail-with-body \
+  -H "Authorization: Bearer $META_ACCESS_TOKEN" \
+  "https://graph.facebook.com/$META_API_VERSION/act_$AD_ACCOUNT_ID?fields=id,name"</code></pre>
+<p>A JSON reply with the account's <code>id</code> and <code>name</code> confirms that this token can read that account. An error body, with curl exiting non-zero, means the check failed. A successful read doesn't prove the Admin or Advertiser role, business-level permissions, or access to other accounts, so check each account you plan to include.</p>
+<p>To check a whole study request without creating it, including access to every ad account in it, call <code>submit_geo_study</code> with your own IDs and token and <code>validate=True</code>, as the <a href="quickstart.html">quick start</a> sets it up: it sends the request with <code>execution_options=["validate_only"]</code>, so the API runs every check a real create runs and saves nothing. <a href="declaration-api.html">Study Declaration API</a> shows the same option over HTTP.</p>
+
+<h2>Next steps</h2>
+<p>Start with the walkthrough notebook. It ships in the package as <a href="{{repo_url}}/blob/main/geolift/examples/geolift_walkthrough.ipynb"><code>{{package}}/examples/geolift_walkthrough.ipynb</code></a> (open it on GitHub) and runs one simulated study end to end: it declares the study, reads it back and updates it, optionally designs a holdout, then analyzes and plots the study. Until you add your own IDs and token, set <code>ready_to_submit = True</code> and remove <code>validate=True</code> from <code>SUBMIT</code>, the notebook shows the settings and skips declaring, reading and updating; the design and analysis run as they are. With <code>validate=True</code> left in, the Study Declaration API only checks the study. To find it in your environment:</p>
+<pre><code class="language-python">from pathlib import Path
+
+import {{package}}
+
+print(Path({{package}}.__file__).parent / "examples" / "geolift_walkthrough.ipynb")</code></pre>
+<p>Or go straight to a guide:</p>
+<ul>
+  <li><a href="quickstart.html">Quick start</a>: submit a holdout you've chosen and analyze it.</li>
+  <li><a href="set-up-a-study.html">Set up a study</a>: design or evaluate a holdout, then declare it.</li>
+  <li><a href="analyze-results.html">Analyze results</a>: analyze any geo-by-day panel.</li>
+</ul>

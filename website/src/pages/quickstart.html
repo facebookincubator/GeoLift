@@ -1,0 +1,135 @@
+<!-- title: Quick start -->
+<!-- description: Submit a holdout you've already chosen to Meta as a {{project}} study, save its settings, and analyze it afterwards with your own outcome data. -->
+
+<p>If you have already chosen a holdout, declare it as a study on Meta here and analyze it later with your own outcome data. To evaluate the holdout's minimum detectable effect (MDE) or power first, or to have {{project}} select it, see <a href="set-up-a-study.html#1-optional-design-or-evaluate-the-holdout">Set up a study</a>.</p>
+<ol>
+  <li><a href="#set-up">Set up</a> the connection, study arguments and dates.</li>
+  <li><a href="#declare-the-study">Declare the study</a>.</li>
+  <li><a href="#save-the-settings">Save the settings</a>.</li>
+  <li><a href="#analyze-the-results">Analyze the results</a>.</li>
+</ol>
+<p>Everything runs on your machine except declaring, validating, reading, updating and stopping a study, which use the <a href="declaration-api.html">Study Declaration API</a>.</p>
+<p>Every workflow first builds <code>SavedSettings</code> with the holdout geos, study dates, intervention and analysis specification. The same settings declare the study through the API and drive the analysis afterwards. The examples run as they are. Until you add your own IDs and token, <code>ready_to_submit</code> stays <code>False</code> and the code shows the settings. The analysis runs on a simulated panel that ships with {{package}}.</p>
+<p>For a study already started outside {{project}}, skip the submit: build the settings with <code>SavedSettings.from_holdout</code> as below, or with <code>SavedSettings.from_study</code> if it was declared and can be read through the API, and go to <a href="#analyze-the-results">Analyze the results</a>.</p>
+
+<h2>Set up</h2>
+<p>Every argument is set once. Declaring needs your own IDs and token in place of the placeholders (<a href="install.html#set-up-marketing-api-access">Install</a> covers getting them).</p>
+<pre><code class="language-python">from datetime import datetime
+from zoneinfo import ZoneInfo
+
+from {{package}} import (
+    ALL_OTHER_GEOS,
+    Columns,
+    Connection,
+    Intervention,
+    SavedSettings,
+    SubmitArgs,
+    analyze_geo_study,
+    submit_geo_study,
+)
+from {{package}}.datasets import simulate_lift, simulated_example_panel
+
+access_token = "<ACCESS_TOKEN>"
+# Never save a real token in code or a notebook. To enter one without pasting it here, uncomment:
+# from getpass import getpass
+# from IPython.display import clear_output
+# access_token = getpass("Access token: ")
+# clear_output()  # clears the prompt and anything shown after it
+CONNECTION = Connection(access_token=access_token)  # api_version="v26.0", timeout=30.0
+SUBMIT = SubmitArgs(
+    **CONNECTION,
+    business_id="1234567890123456",  # placeholder: your business ID
+    name="{{project}} walkthrough",
+    cell_name="Geo holdout",
+    adaccounts=["1234567890"],  # placeholder: your ad account IDs
+    validate=True,  # the API checks the study and saves nothing; remove to declare it
+)
+PACIFIC = ZoneInfo("America/Los_Angeles")
+START = datetime(2030, 12, 16, tzinfo=PACIFIC)  # midnight Pacific
+END = datetime(2030, 12, 30, tzinfo=PACIFIC)  # midnight Pacific, exclusive
+COLUMNS = Columns(outcome_var="conversions", geo_var="geo", date_var="date")</code></pre>
+<ul>
+  <li><code>CONNECTION</code> holds the token and API settings. <code>submit_geo_study</code>, <code>read_geo_study</code>, <code>update_geo_study</code> and <code>stop_geo_study</code> all take it, and so does <code>analyze_geo_study</code>, as <code>connection=</code>. The API version defaults to v26.0.</li>
+  <li><code>SUBMIT</code> adds what <code>submit_geo_study</code> needs to create the study: the business, a study name, a cell name and the ad accounts it covers. With your own IDs and token, <code>validate=True</code> has the API check the request and save nothing; without it, the call declares the study.</li>
+  <li>Study times are timezone-aware datetimes in whole seconds. To submit, the start must be in the future and the end later. The end is exclusive: this example study runs from midnight Pacific on Dec 16 to midnight Pacific on Dec 30, 2030.</li>
+</ul>
+
+<h2>Declare the study</h2>
+<p><code>SavedSettings.from_holdout</code> builds the settings for a holdout you planned without a {{project}} design. <code>submit_geo_study</code> declares the study through the Study Declaration API, with the holdout as the cell's <code>exclusion_geo</code>, and returns the settings with the new study's ID.</p>
+<pre><code class="language-python">planned = SavedSettings.from_holdout(
+    # Comscore markets here; US states (r-) and ZIP codes (z-1_) work too. Mixing
+    # levels works, but we advise against it: analysis then needs allow_mixed_levels.
+    holdout_geos=["com-2001", "com-2002"],
+    start_time=START,
+    end_time=END,
+    intervention=Intervention.GO_DARK,
+)
+# With your own IDs and token in SUBMIT, set ready_to_submit = True to declare it:
+ready_to_submit = False
+if ready_to_submit:
+    settings = submit_geo_study(planned, **SUBMIT)
+else:
+    settings = planned
+settings</code></pre>
+<details class="code-output"><summary>Example output</summary>
+<pre><code>Intervention   GO_DARK
+Holdout geos   2: com-2001, com-2002
+Exposed geos   not saved; ALL_OTHER_GEOS uses every panel geo outside the holdout
+Start / end    2030-12-16 08:00 to 2030-12-30 08:00 UTC (end exclusive)
+Estimator      not saved; analysis chooses by rolling-origin cross-validation
+Inference      95% two-sided; the estimator's default
+Study ID       not submitted</code></pre>
+</details>
+<p><code>settings</code> on the last line shows the planned settings, with times in UTC. Until the study is declared, their summary reads <code>not submitted</code>.</p>
+<ul>
+  <li>With your own IDs and token in <code>SUBMIT</code>, set <code>ready_to_submit = True</code>. With <code>validate=True</code> it prints the method, URL and parameters, with the token redacted, then sends the request with <code>execution_options=["validate_only"]</code>: the API runs every check a real create runs and saves nothing, and the call returns the settings unchanged. {{project}} first checks what it can locally, such as a start in the past or a malformed geo code.</li>
+  <li>Remove <code>validate=True</code> to create the study. The call returns the settings with <code>study_id</code> set to the new study's ID. If it gets no response, it raises an error saying the study may already exist, so check before retrying. A validation saves nothing, so retry it.</li>
+  <li><code>GO_DARK</code> turns ads off in the holdout geos, so the holdout is the treated arm. Under <code>LAUNCH</code>, ads turn on in the exposed geos, which are treated instead.</li>
+</ul>
+<div class="callout warning"><p>Creating a study publishes it: there is no draft or separate publish step. Ads aren't held out before the start time, but the study counts toward the API's overlap and holdout limits for its dates as soon as it exists. Remove <code>validate=True</code> only when you intend to run the experiment.</p></div>
+
+<h2>Save the settings</h2>
+<p>Save the settings before the study starts. They are what the analysis reads, and once the study is declared they hold the study ID that reading, updating and stopping it need. The file holds no token.</p>
+<pre><code class="language-python">settings.save("study_settings.json")
+settings = SavedSettings.load("study_settings.json")</code></pre>
+
+<h2>Analyze the results</h2>
+<p>After the study, analyze your own daily panel, one row per geo and day, covering the pre-period and the study period. The Study Declaration API doesn't return per-geo outcomes, and {{project}} runs the analysis on your machine. Here <code>simulate_lift</code> stands in for observed outcomes, lowering the holdout's conversions in the simulated panel by 10% from Dec 16. <code>connection=CONNECTION</code> lets the analysis first read a submitted study through the API and check the saved settings against it; unsubmitted settings are analyzed as they are.</p>
+<pre><code class="language-python">panel = simulated_example_panel()
+observed = simulate_lift(panel, settings.holdout_geos, "2030-12-16", lift=-0.10)
+analysis = analyze_geo_study(
+    observed, settings, exposed=ALL_OTHER_GEOS, **COLUMNS, connection=CONNECTION
+)
+analysis</code></pre>
+<details class="code-output"><summary>Example output</summary>
+<pre><code>Fit                succeeded: fit and interval available
+                   (possible outcomes: succeeded, fit failed, no interval,
+                   inference turned off)
+Estimator          GSDID_noTW, chosen by rolling_origin cross-validation
+Selection          rolling_origin mean MSE: GSDID_noTW 514.7 (winner), SDID_noTW 622.9,
+                   SDID 752.8, GSDID 753.1
+Treated            2 holdout geos: com-2001, com-2002
+Donors             23 exposed geos: com-2003, com-2004, com-2005, com-2006, com-2007,
+                   com-2008, com-2009, com-2010, com-2011, com-2012, com-2013, com-2014,
+                   com-2015, com-2016, com-2017, com-2018, com-2019, com-2020, com-2021,
+                   com-2022, com-2023, com-2024, com-2025
+Study days         2030-12-16 to 2030-12-29 (14 days)
+Effect             ATT = -94.1925  95% CI [-108.4423, -79.9428]  (bootstrap, CLT interval)  significant
+Relative effect    -11.23%  95% CI [-12.93%, -9.53%]
+Validity warnings  1</code></pre>
+</details>
+<p>The fit's progress report is off by default (<code>verbose=True</code> prints it). <code>analysis</code> on the last line shows its summary.</p>
+<ul>
+  <li>The analysis reads the holdout geos, dates, intervention and analysis settings from the saved settings.</li>
+  <li><code>exposed</code> is required. These settings save no exposed arm, so <code>ALL_OTHER_GEOS</code> means every panel geo outside the holdout. It doesn't check that those geos actually received ads.</li>
+  <li>With no saved estimator, the analysis chooses one by <a href="analyze-results.html#model-selection">rolling-origin cross-validation</a>, here <a href="estimator-gsdid.html">GSDID</a> (<code>"GSDID_noTW"</code> in code), and says so in <code>validity_warnings</code>.</li>
+  <li>The <a href="analyze-results.html#the-estimand">effect</a> (<code>ATT</code>) is the average per holdout geo and day: about 94 fewer conversions, or 11.2% fewer, close to the simulated 10% drop. An effective campaign shows a <strong>negative</strong> effect here, because the holdout geos stopped receiving the ads.</li>
+</ul>
+<div class="callout note"><p>In a script, put this code under <code>if __name__ == "__main__":</code>. {{project}} runs its inference in worker processes that re-import the script, and a real submit, update or stop refuses to run in one. Notebooks don't need this.</p></div>
+
+<h2>Next steps</h2>
+<ul>
+  <li><a href="set-up-a-study.html">Set up a study</a>: design or evaluate a holdout before you submit it, then read, update or stop the study.</li>
+  <li><a href="declaration-api.html">Study Declaration API</a>: each task with {{package}} or over HTTP, with its cell rules, geo codes and limits.</li>
+  <li><a href="analyze-results.html">Analyze results</a>: the input contract, the result fields, the diagnostics and plots.</li>
+</ul>

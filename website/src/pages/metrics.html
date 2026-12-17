@@ -1,0 +1,73 @@
+<!-- title: Metrics -->
+<!-- description: How the benchmarks score each method: coverage, interval score, CI width, RMSE, absolute bias and false positive rate (size), and how the Better than Legacy column counts them. -->
+
+<p>The <a href="benchmarks.html">benchmarks</a> score every method on the six metrics in the results table, defined here with how each was computed, and count them in a Better than Legacy column. Each replication \(r\) has its own true lift \(\tau_r\), the pooled lift: the total incremental outcome divided by the total counterfactual outcome across test markets and test days. A method returns an estimate \(\hat\tau_r\) and a two-sided interval \([l_r, u_r]\): 95% in the GeoLift and Triple Whale simulations, 90% in the GeoX simulations, GeoX's default.</p>
+<p>For example, suppose two markets would have had 100 and 900 conversions. A 20% lift in the larger market and none in the smaller one add 180 conversions, so the pooled lift is 180 divided by 1,000, or 18%, while the average of the two market lifts is 10%. When every market has the same lift, the two are equal.</p>
+<table>
+  <tr><th>Metric</th><th>Measures</th><th>Scenarios</th><th>Better</th></tr>
+  <tr><td><a href="#coverage">Coverage</a></td><td>How often the interval contains the true lift</td><td>Every cell</td><td>Higher</td></tr>
+  <tr><td><a href="#interval-score">Interval score</a></td><td>Interval width and calibration together</td><td>Every cell</td><td>Lower</td></tr>
+  <tr><td><a href="#ci-width">CI width</a></td><td>Interval width</td><td>Every cell</td><td>Lower</td></tr>
+  <tr><td><a href="#rmse">RMSE</a></td><td>Point accuracy</td><td>Every cell</td><td>Lower</td></tr>
+  <tr><td><a href="#absolute-bias">Absolute bias</a></td><td>Systematic error, whatever its sign</td><td>Every cell</td><td>Lower</td></tr>
+  <tr><td><a href="#size">False positive rate (size)</a></td><td>False positives</td><td>Null (0%)</td><td>Lower; \(\alpha\) is 0.05, or 0.10 in the GeoX simulations</td></tr>
+  <tr><td><a href="#better-than-legacy">Better than Legacy</a></td><td>Columns where a method beats GeoLift-Legacy</td><td>Each tab</td><td>Higher</td></tr>
+</table>
+
+<h2>Coverage</h2>
+<p>The share of replications whose interval contains the true lift:</p>
+<div class="math">\[\text{coverage} = \frac{1}{R}\sum_{r=1}^{R} \mathbf{1}\{l_r \le \tau_r \le u_r\}\]</div>
+<p>Nominal coverage is \(1-\alpha\): 95% in the GeoLift and Triple Whale simulations and 90% in the GeoX simulations. Higher is better, above nominal too; an interval wider than it needs to be pays for it in the CI width and the interval score. On All, coverage is shown as each study's points from its nominal, averaged over the studies.</p>
+
+<h2>Interval score</h2>
+<p>For a two-sided \((1-\alpha)\) interval \([l, u]\) and the true lift \(\tau\), the interval score is its width plus a penalty for non-coverage:</p>
+<div class="math">\[S_\alpha(l, u; \tau) = (u - l) + \frac{2}{\alpha}\,(l - \tau)\,\mathbf{1}\{\tau \lt l\} + \frac{2}{\alpha}\,(\tau - u)\,\mathbf{1}\{\tau \gt u\}\]</div>
+<p>An interval that covers the truth scores its width. One that excludes the truth scores its width plus \(2/\alpha\) per unit of distance to the truth. At \(\alpha = 0.05\) the penalty is 40 times that distance, and at \(\alpha = 0.10\) (the GeoX simulations) 20 times. A narrow interval therefore scores well only if it also covers the truth.</p>
+<p>The score is a <em>proper</em> scoring rule: in expectation it is lowest when the interval's endpoints are the true \(\alpha/2\) and \(1-\alpha/2\) quantiles of the estimate's distribution. A tool can't improve its score by reporting intervals that are too narrow or too wide. That is why it ranks tools on width and calibration together, where width alone would reward the over-confident tools in the <a href="benchmarks.html#results">results</a>.</p>
+<p>How it was computed:</p>
+<ul>
+  <li><strong>Interval level in each study.</strong> Every tool reports a two-sided interval: 95% (\(\alpha = 0.05\)) in the GeoLift and Triple Whale simulations and 90% (\(\alpha = 0.10\)) in the GeoX simulations, GeoX's default.</li>
+  <li><strong>True lift and units.</strong> Each replication is scored against its own true lift \(\tau\), the pooled lift for that replication. The score is in the same units as the RMSE.</li>
+  <li><strong>Replications, cells and effect sizes.</strong> Each cell's score is the mean over the replications with an interval, of 1,000 per cell (3,000 tests in the Triple Whale simulations), in the same cells as the RMSE: every effect size (0, 5, 10 and 15% lift in the GeoLift simulations, drops of 0 to 30% in the Triple Whale simulations, 0 to 10% in the GeoX simulations). The false positive rate comes from the null cells.</li>
+  <li><strong>Replications with no interval.</strong> A replication where a tool returns no usable interval is left out of the score (see <a href="#failed-replications">Failed replications</a>).</li>
+</ul>
+<p>For example, an interval of width 0.40 that covers the truth scores 0.40. An interval of width 0.20 that misses by 0.05 scores \(0.20 + 40 \times 0.05 = 2.20\). Narrow intervals that often fail to cover incur the non-coverage penalty, and very wide intervals that cover are penalized by their width.</p>
+
+<h2>CI width</h2>
+<p>The mean width of the interval, in percentage points of lift:</p>
+<div class="math">\[\text{CI width} = \frac{1}{R}\sum_{r=1}^{R} \left(u_r - l_r\right)\]</div>
+<p>Narrower is better, read with coverage: an interval that is narrow because it is over-confident misses the truth more often, which the coverage and the interval score show. On All, each study's CI width is divided by GeoLift-Legacy's over the same cells and the ratios are combined by their geometric mean (see <a href="#median-and-mean">Median and mean</a>).</p>
+
+<h2>RMSE</h2>
+<p>Root-mean-squared error of the estimated lift, in percentage points of lift:</p>
+<div class="math">\[\mathrm{RMSE} = \sqrt{\frac{1}{R}\sum_{r=1}^{R} \left(\hat\tau_r - \tau_r\right)^2}\]</div>
+<p>It combines bias and variance: \(\mathrm{RMSE}^2 = \text{bias}^2 + \text{variance}\), where the bias is the mean error and the variance the spread of the errors around it.</p>
+
+<h2>Absolute bias</h2>
+<p>A cell's bias is the mean error of its estimates, the bias in the RMSE above:</p>
+<div class="math">\[\text{bias} = \frac{1}{R}\sum_{r=1}^{R} \left(\hat\tau_r - \tau_r\right)\]</div>
+<p>Absolute bias is its size without the sign, in percentage points of lift:</p>
+<div class="math">\[\text{absolute bias} = \left|\frac{1}{R}\sum_{r=1}^{R} \left(\hat\tau_r - \tau_r\right)\right|\]</div>
+<p>It is computed in every cell, at every effect size, like the RMSE; each study's median or mean of it shows how far a method's estimates sit from the truth on average, in either direction. Lower is better. On All, each study's value is divided by GeoLift-Legacy's over the same cells and the ratios are combined by their geometric mean.</p>
+
+<h2 id="size">False positive rate (size)</h2>
+<p>The false positive rate, or size, is the share of null replications, where the true lift is zero, whose interval excludes zero.</p>
+<div class="math">\[\text{size} = \frac{1}{R}\sum_{r=1}^{R} \mathbf{1}\{0 \notin [l_r, u_r]\} \quad \text{(null scenarios)}\]</div>
+<p>Lower is better, but the nominal \(\alpha\) differs across the simulation settings: 0.05 in the GeoLift and Triple Whale simulations and 0.10 in the GeoX simulations, so each rate is read against its own study's target. A method far above its target reports effects that aren't there, however narrow its intervals; a rate below its target usually comes with wider intervals, which the CI width and the interval score show. On All, each study's rate is shown as points from its own target, averaged over the studies.</p>
+
+<h2>Better than Legacy</h2>
+<p>The results table's last column counts the six metric columns, coverage, interval score, CI width, RMSE, absolute bias and false positive rate, in which a method beats GeoLift-Legacy, shown as 4/6 and so on. For a method \(j\) and each column \(m\), let \(d_m(j)\) be the value to make small: the negative of coverage, and the value itself for the other five. Then</p>
+<div class="math">\[\text{Better than Legacy}(j) = \sum_{m=1}^{6} \mathbf{1}\{d_m(j) \lt d_m(\text{GeoLift-Legacy})\}\]</div>
+<p>so each column is judged as it is colored: higher coverage, and lower values in the other five. Ties don't count, and the values compared are the ones the table shows, at its rounding. The count is taken on each tab separately, and the table sorts by it, breaking ties by RMSE and then coverage. On the study tabs, a tool's values cover only the cells where it returned a result, while GeoLift-Legacy's cover every cell, and the count compares the values as shown; on All, the ratios compare the two over the same cells.</p>
+
+<h2>Failed replications</h2>
+<p>A replication counts when the method returns an estimate and both interval bounds, with the lower bound below the upper. A replication without one is left out of every metric: RMSE, bias, interval score, CI width, coverage and the false positive rate all average over the replications that returned an interval. A method that fails often is therefore scored on fewer replications. Google GeoX, which often returns an estimate without an interval, is the main case; see the note on the <a href="benchmarks.html#results">Benchmarks page</a>.</p>
+
+<h2>Median and mean</h2>
+<p>Each metric is computed separately for every scenario cell. Each study's tab reports the median or the mean across its cells: 192 GeoLift simulation cells, 10 Triple Whale cells and 10 GeoX cells, each pooling every test-market count (on the GeoLift simulations, Google GeoX, fect and the three placebo-interval SDID libraries pool only the cells where they returned an interval; see the note on the <a href="benchmarks.html#results">Benchmarks page</a>). All weighs the three studies equally. Each study's median or mean is taken over its cells, as on its tab. Interval score, CI width and RMSE are each study's value divided by GeoLift-Legacy's over the same cells (those where the method has a value), combined across studies by their geometric mean; unlike an arithmetic mean, it treats twice as good and half as good symmetrically, and its ranking doesn't depend on the reference method (Fleming &amp; Wallace, 1986). Coverage and false positive rate are shown as the average points from each study's nominal and target (90% and 10% on GeoX, 95% and 5% elsewhere), with higher coverage and a lower false positive rate counted as better. Absolute bias is combined like the three ratios: each study's value divided by GeoLift-Legacy's over the same cells, then the geometric mean; it drops each cell's sign before the median or mean, so biases of opposite sign don't cancel. <a href="{{repo_url}}/blob/main/geolift/scmtools/benchmarks/site_tables.py"><code>site_tables.py</code></a> in the benchmarks rebuilds every value in the results tables from the published results.</p>
+
+<h2>References</h2>
+<ul>
+  <li>Fleming, P. J., &amp; Wallace, J. J. (1986). How not to lie with statistics: The correct way to summarize benchmark results. <em>Communications of the ACM</em>, 29(3), 218&ndash;221.</li>
+  <li>Gneiting, T., &amp; Raftery, A. E. (2007). Strictly proper scoring rules, prediction, and estimation. <em>Journal of the American Statistical Association</em>, 102(477), 359–378.</li>
+</ul>

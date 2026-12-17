@@ -1,0 +1,69 @@
+<!-- title: Rolling-origin cross-validation -->
+<!-- nav_title: Rolling-origin CV -->
+<!-- description: Score each estimator by fitting as if the test started earlier and predicting held-out pre-period days, walking back from the start date one block at a time. -->
+<!-- layout: wide -->
+<!-- styles: methods/viz.css -->
+<!-- scripts: methods/d3.min.js, methods/common.js, methods/scenarios.js, methods/vg-common.js, methods/vg-rolling.js -->
+<div class="mviz"><div id="method-root"></div></div>
+<div class="wide-prose">
+<h2>How {{project}} computes it</h2>
+<p><code>objective="rolling_origin"</code> is walk-forward validation that respects time order (Tashman 2000). Fold windows are blocks of <code>block_size</code> consecutive periods (default 5), and <code>n_folds</code> blocks (default 5) are contiguous, ending at the start date \(t_0\) and numbered earliest first:</p>
+<div class="math">\[\text{fold } f\text{: score window} = \left[\, t_0 - (n_{\text{folds}} - f)\,b,\ \ t_0 - (n_{\text{folds}} - f - 1)\,b \,\right), \qquad f = 0, \ldots, n_{\text{folds}} - 1\]</div>
+<p>For each fold the candidate is fitted <em>as if the test had started at the beginning of the score window</em>. The fold's panel keeps only pre-period days through the window's end, so weights are learned only from the periods before the window. Its counterfactual is then compared with the observed treated-geo average over the window. A window that would leave no earlier period is dropped, and the kept windows are numbered from 0, earliest first. If any remaining fold's fit or scoring fails, the candidate scores infinity and is excluded, and its <code>error</code> names the fold. Otherwise the objective is the mean squared error averaged over the folds.</p>
+<ul>
+  <li><code>block_size</code> counts panel periods, not calendar days, so it follows the panel's cadence.</li>
+  <li>Choose <code>block_size</code> close to your test length when you can, so each fold mimics the real forecasting task.</li>
+  <li>Folds further back from the start train on less history. With a short pre-period, pass fewer folds (<code>n_folds=</code>) or smaller blocks (<code>block_size=</code>) in the scmtools call.</li>
+  <li><code>fold_mses</code> lists each fold's error, earliest window first.</li>
+</ul>
+
+<h2>Usage</h2>
+<p>In {{package}}, <code>analyze_geo_study</code> runs it, with the defaults, five 5-day blocks, when no estimator is set or you pass <code>selection="rolling_origin"</code> (see <a href="model-selection.html">Model selection</a>). The scmtools call below runs the same objective on a <code>StudyConfig</code> you build yourself and exposes its settings. Here the study is the simulated panel after a holdout designed on its history went dark on Dec 16, 2030:</p>
+<pre><code class="language-python">import logging
+
+from {{package}} import Columns, GeoDesignConfig, Intervention, design_geo_study
+from {{package}}.datasets import simulate_lift, simulated_example_panel
+from {{package}}.scmtools import StudyConfig
+from {{package}}.scmtools import select_estimator_by_cv
+
+logging.getLogger("{{package}}.scmtools.report").setLevel(logging.WARNING)  # hide the refits' fit reports
+
+COLUMNS = Columns(outcome_var="conversions", geo_var="geo", date_var="date")
+panel = simulated_example_panel()
+design = design_geo_study(
+    GeoDesignConfig(
+        panel=panel.query('date <= "2030-11-16"'),
+        **COLUMNS,
+        intervention=Intervention.GO_DARK,
+        training_periods=56,
+        test_periods=14,
+        holdout_share=0.20,
+        forced_exposed_geos=["com-2007"],
+    )
+)
+observed = simulate_lift(panel, design.holdout_geos, "2030-12-16", lift=-0.10)
+observed["treated"] = observed["geo"].isin(design.holdout_geos).astype(int)
+study = StudyConfig(
+    panel=observed, outcome_var="conversions", unit_id_var="geo", date_var="date",
+    treatment_var="treated", treatment_ds="2030-12-16",
+)
+
+sel = select_estimator_by_cv(
+    study,
+    objective="rolling_origin",
+    block_size=7,                   # one-week blocks on a daily panel
+    n_folds=4,
+)
+print(sel.estimator, round(sel.score, 2))
+for c in sorted(sel.candidates, key=lambda c: c.score):
+    print(f"{c.model:12s} {c.score:12.2f}  {c.error or ''}")
+
+print(sel.model.result().summary())  # the winner, refit on the full pre-period with inference</code></pre>
+<pre><code class="language-text">GSDID 224.25
+GSDID              224.25
+SDID               225.94
+SDID_noTW          253.14
+GSDID_noTW         253.18
+ATT = -84.4195  95% CI [-97.7345, -71.1045]  (bootstrap/clt)  significant</code></pre>
+<p>With seven treated geos the default candidates are the SDID family. For the full candidate set and the return value, see <a href="model-selection.html">Model selection</a>.</p>
+</div>

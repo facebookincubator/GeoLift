@@ -1,0 +1,130 @@
+{
+  "project": "GeoLift",
+  "package": "geolift",
+  "pip_name": "geolift",
+  "version": "1.0.0",
+  "repo_url": "https://github.com/facebookincubator/GeoLift",
+  "nav": [
+    {
+      "title": "Install",
+      "overview": [
+        "install"
+      ],
+      "pages": []
+    },
+    {
+      "title": "Quick start",
+      "overview": [
+        "quickstart"
+      ],
+      "pages": [
+        "set-up-a-study",
+        "analyze-results",
+        "end-to-end",
+        "use-cases"
+      ]
+    },
+    {
+      "title": "Models",
+      "overview": [
+        "models"
+      ],
+      "pages": [],
+      "sections": [
+        {
+          "title": "Point estimators",
+          "pages": [
+            "estimator-sc",
+            "estimator-asc",
+            "estimator-sdid",
+            "estimator-gsdid"
+          ]
+        },
+        {
+          "title": "Variance calculations",
+          "overview": [
+            "variance"
+          ],
+          "pages": [
+            "variance-placebo",
+            "variance-bootstrap"
+          ]
+        },
+        {
+          "title": "Model selection",
+          "overview": [
+            "model-selection"
+          ],
+          "pages": [
+            "selection-rolling",
+            "selection-fission"
+          ]
+        }
+      ]
+    },
+    {
+      "title": "Benchmarks",
+      "pages": [
+        "benchmarks",
+        "metrics"
+      ]
+    },
+    {
+      "title": "Support",
+      "pages": [],
+      "sections": [
+        {
+          "title": "FAQs",
+          "overview": [
+            "faq"
+          ],
+          "pages": []
+        },
+        {
+          "title": "Troubleshooting",
+          "pages": [
+            "declaration-api",
+            "api-reference",
+            "troubleshooting"
+          ]
+        }
+      ]
+    }
+  ],
+  "blog": {
+    "author_links": "none",
+    "authors": {
+      "geolift-team": {
+        "name": "The {{project}} team",
+        "avatar": "favicon.svg"
+      }
+    },
+    "tags": {
+      "Release": {
+        "color": "#4da3ff",
+        "x": "61%",
+        "y": "20%"
+      },
+      "Partnerships": {
+        "color": "#a98bf0",
+        "x": "83%",
+        "y": "40%"
+      },
+      "Methodology": {
+        "color": "#39c3e6",
+        "x": "88%",
+        "y": "25%"
+      },
+      "Benchmarks": {
+        "color": "#7b83eb",
+        "x": "63%",
+        "y": "90%"
+      },
+      "Updates": {
+        "color": "#a98bf0",
+        "x": "61%",
+        "y": "20%"
+      }
+    }
+  }
+}

@@ -1,0 +1,32 @@
+<!-- title: Augmented synthetic control -->
+<!-- nav_title: Augmented SC (ASC) -->
+<!-- description: When the test geos' pattern over time lies outside the range of the donors, standard synthetic control can't match it. Augmented SC adds a ridge-regression correction that can. -->
+<!-- layout: wide -->
+<!-- styles: methods/viz.css -->
+<!-- scripts: methods/d3.min.js, methods/common.js, methods/scenarios.js, methods/asc.js -->
+<div class="mviz"><div id="method-root"></div></div>
+<div class="wide-prose">
+<h2>The model</h2>
+<p>On every model page, \(Y_t\) is the test-geo outcome in period \(t\) (with several test geos, their average, or their sum when <code>aggregation_method="sum"</code> is set on <code>GeoDesignConfig</code>) and \(Y_{jt}\) the outcome of donor \(j = 1, \ldots, J\). The test starts at \(t_0\), leaving \(T_{\text{pre}}\) periods before it and \(T_{\text{post}}\) after. Stacking the pre-period gives the test-geo vector \(a\) (length \(T_{\text{pre}}\)) and the donor matrix \(B\) (\(T_{\text{pre}} \times J\)), whose column \(x_j\) is donor \(j\)'s pre-period profile.</p>
+
+<h3>Weights</h3>
+<p>Augmented synthetic control (Ben-Michael, Feller &amp; Rothstein 2021) starts from the synthetic-control weights \(\hat w_{\text{SC}}\) and adds a ridge correction for the pre-period imbalance they leave behind:</p>
+<div class="math">\[\hat w_{\text{ASC}} = \hat w_{\text{SC}} + \hat w_{\text{ridge}}, \qquad \hat w_{\text{ridge}} = \left(a - B\hat w_{\text{SC}}\right)^{\top} \left(\tilde B\tilde B^{\top} + \lambda I\right)^{-1} \tilde B\]</div>
+<p>Here \(\tilde B\) is \(B\) with each period's average across donors subtracted, which gives the ridge model an unpenalized intercept. \(\hat w_{\text{ridge}}\) is the ridge regression of the remaining imbalance on the donors' centered pre-period profiles,</p>
+<div class="math">\[\hat w_{\text{ridge}} = \argmin_{v} \left\lVert \left(a - B\hat w_{\text{SC}}\right) - \tilde B v \right\rVert^2 + \lambda \lVert v \rVert^2 .\]</div>
+<p>When synthetic control already fits perfectly, the imbalance is zero and ASC reduces to SC. The correction sums to zero, so the ASC weights still sum to one, but it is otherwise unconstrained. Individual weights can be negative or exceed one, which is how ASC fits test geos outside the range of the donors.</p>
+<p>Like SC, <code>estimator="ASC"</code> fits an intercept (<code>fit_intercept=True</code>, the default). Each geo's pre-period mean is removed from \(a\) and from every column of \(B\) before both steps, so a constant level gap between the test geos and the donors is absorbed. <code>"ASC_noInt"</code> uses the outcomes as they are.</p>
+<h3>Counterfactual and effect</h3>
+<div class="math">\[\hat Y_t(0) = \hat\mu + \sum_{j=1}^{J} \hat w_{\text{ASC},j}\, Y_{jt}, \qquad \hat\tau_{\text{ASC}} = \frac{1}{T_{\text{post}}} \sum_{t \ge t_0} \left(Y_t - \hat Y_t(0)\right)\]</div>
+<p>The intercept \(\hat\mu = \bar a - \sum_{j} \hat w_{\text{ASC},j}\, \bar x_j\) restores the level, where \(\bar a\) and \(\bar x_j\) are pre-period means. It is zero for <code>"ASC_noInt"</code>.</p>
+<h3>Choosing the penalty</h3>
+<p>With <code>lambda_=None</code> (the default), \(\lambda\) is chosen by cross-validation on the main fit and reused for every refit:</p>
+<ul>
+  <li>A geometric grid of 20 values runs from \(\lambda_{\max}\), the largest eigenvalue of \(\tilde B\tilde B^{\top}\), toward \(10^{-8}\,\lambda_{\max}\).</li>
+  <li>Each period of the pre-period is held out in turn (<code>holdout_len=1</code>), the weights are refitted on the rest, and the held-out period is predicted. With the intercept, each fold's means come from its training periods only.</li>
+  <li>The largest \(\lambda\) whose cross-validation error is within one standard error of the minimum is kept (<code>min_1se=True</code>).</li>
+</ul>
+<p>The walkthrough above simplifies this step: it holds out each of the last 8 pre-period weeks and keeps the \(\lambda\) with the lowest error. It also fits without the intercept, as <code>"ASC_noInt"</code> does, and doesn't center the donors.</p>
+<p>Uncertainty: the <a href="variance-placebo.html">studentized placebo</a>.</p>
+</div>
+<noscript><p>This page is an interactive walkthrough and needs JavaScript.</p></noscript>

@@ -1,0 +1,78 @@
+<!-- title: Cluster bootstrap -->
+<!-- nav_title: Cluster bootstrap -->
+<!-- description: The default interval for SDID and GSDID with two or more test geos. Resample whole geos, refit, and use the spread of the refitted effects. -->
+<!-- layout: wide -->
+<!-- styles: methods/viz.css -->
+<!-- scripts: methods/d3.min.js, methods/common.js, methods/scenarios.js, methods/vg-common.js, methods/vg-bootstrap.js -->
+<div class="mviz"><div id="method-root"></div></div>
+<div class="wide-prose">
+<h2>How {{project}} computes it</h2>
+<p>The cluster bootstrap (Arkhangelsky et al. 2021, Algorithm 2) resamples <em>whole geos</em> with replacement, discards draws that contain no test geo or no donor, fully refits the estimator on each resampled panel, and uses the spread of the refitted effects:</p>
+<div class="math">\[\mathrm{SE} = \sqrt{\frac{1}{B}\sum_{b}\left(\hat\tau_b - \bar\tau\right)^2}, \qquad \mathrm{CI} = \hat\tau \pm t_{\mathrm{df}}\,\mathrm{SE}, \qquad \mathrm{df} = N_{\mathrm{tr}} + N_{\mathrm{donors}} - 1\]</div>
+<p>Because test geos are resampled too, the interval reflects how much the effect varies <em>across</em> test geos, which is the main source of uncertainty in a multi-market test. It is invalid with a single test geo, so a bootstrap request there is dropped with a notice and another engine supplies the interval.</p>
+<p>For GSDID, the ridge correction is recomputed in every draw using the main fit's ridge penalty, so the bootstrap distribution is fully augmented and directly comparable with SDID's.</p>
+<p>A draw whose refit fails numerically is replaced by the next draw from the same seeded stream. If fewer than <code>iterations</code> draws refit within 10 times that many attempts, the engine fails and is dropped with a notice. <code>result.inference_table</code> counts the draws in <code>n_replicates</code>, <code>attempts</code> and <code>rejected_draws</code>.</p>
+
+<h2>Arguments</h2>
+<table>
+  <tr><th>Argument</th><th>Default</th><th>Meaning</th></tr>
+  <tr><td><code>iterations</code></td><td><code>100</code></td><td>Number of bootstrap draws \(B\), an int of at least 2. At 100 the bootstrap SE varies by roughly 7% to 10% across seeds (coefficient of variation); increase it for a more stable SE and for a final readout.</td></tr>
+  <tr><td><code>seed</code></td><td><code>0</code></td><td>Seed for the resampling, a non-negative int; results are reproducible.</td></tr>
+  <tr><td><code>freeze_regularization</code></td><td><code>False</code> (the default engine uses <code>True</code>)</td><td>Reuse the main fit's unit-weight penalty in every draw instead of re-running its cross-validation. About 2&times; faster with the same interval. SDID family only.</td></tr>
+  <tr><td><code>ci_method</code></td><td><code>"clt"</code></td><td><code>"quantile"</code> uses the empirical \(\alpha/2\) and \(1 - \alpha/2\) percentiles instead (\(\alpha\) or \(1 - \alpha\) for a one-sided interval).</td></tr>
+</table>
+
+<h2>Usage</h2>
+<p>With {{package}}, two or more test geos get an SDID or GSDID variant, chosen by rolling-origin cross-validation, and the cluster bootstrap by default. Here the holdout is two geos in a <code>GO_DARK</code> study:</p>
+<pre><code class="language-python">from datetime import datetime
+from zoneinfo import ZoneInfo
+
+from {{package}} import ALL_OTHER_GEOS, Columns, Intervention, SavedSettings, analyze_geo_study
+from {{package}}.datasets import simulate_lift, simulated_example_panel
+
+PACIFIC = ZoneInfo("America/Los_Angeles")
+START = datetime(2030, 12, 16, tzinfo=PACIFIC)  # midnight Pacific
+END = datetime(2030, 12, 30, tzinfo=PACIFIC)    # midnight Pacific, exclusive
+COLUMNS = Columns(outcome_var="conversions", geo_var="geo", date_var="date")
+
+panel = simulated_example_panel()
+settings = SavedSettings.from_holdout(
+    holdout_geos=["com-2001", "com-2002"], start_time=START, end_time=END,
+    intervention=Intervention.GO_DARK,
+)
+observed = simulate_lift(panel, settings.holdout_geos, "2030-12-16", lift=-0.10)
+analysis = analyze_geo_study(observed, settings, exposed=ALL_OTHER_GEOS, **COLUMNS)
+result = analysis.result
+lo, hi = result.ci
+print(analysis.estimator, result.method, result.ci_method)
+print(f"SE {result.se:.2f}, 95% CI [{lo:.1f}, {hi:.1f}], df {result.degrees_of_freedom}")
+print(result.inference_table[["engine", "n_replicates", "attempts", "rejected_draws"]])</code></pre>
+<pre><code class="language-text">GSDID_noTW bootstrap clt
+SE 6.90, 95% CI [-108.4, -79.9], df 24
+      engine  n_replicates  attempts  rejected_draws
+0  bootstrap           100       100               0</code></pre>
+<p>The 2 test geos and 23 donors give 24 degrees of freedom. For a final readout with more draws, set the spec and the estimator at design time; <code>holdout_geos</code> keeps the holdout as chosen (see <a href="variance.html#choose-the-engine-and-level">Choose the engine and level</a>):</p>
+<pre><code class="language-python">from {{package}} import GeoDesignConfig, design_geo_study
+from {{package}}.scmtools import Bootstrap
+
+design = design_geo_study(
+    GeoDesignConfig(
+        panel=panel.query('date <= "2030-11-16"'),
+        **COLUMNS,
+        intervention=Intervention.GO_DARK,
+        holdout_geos=settings.holdout_geos,
+        estimator="GSDID_noTW",
+        training_periods=56,
+        test_periods=14,
+        inference=[Bootstrap(iterations=500, freeze_regularization=True)],
+    )
+)
+final = SavedSettings.from_design(design, start_time=START, end_time=END)
+result_500 = analyze_geo_study(observed, final, exposed=ALL_OTHER_GEOS, **COLUMNS).result
+lo, hi = result_500.ci
+print(f"SE {result_500.se:.2f}, 95% CI [{lo:.1f}, {hi:.1f}], df {result_500.degrees_of_freedom}")</code></pre>
+<pre><code class="language-text">Warning: GeoLift: only 2 holdout geos: with fewer than 6, the multi-window MDE or its power curve may be optimistic.
+SE 6.94, 95% CI [-108.5, -79.9], df 24</code></pre>
+<p>The interval moves only slightly: more draws reduce Monte Carlo error in the endpoints, and the degrees of freedom stay at 24. With the scmtools engine directly, pass the same spec to the model, as in <code>GSDIDModel(use_time_weights=False, inference=[Bootstrap(iterations=500, freeze_regularization=True)])</code>.</p>
+<p>For the other engines and how the default is chosen, see <a href="variance.html">Variance calculations</a>.</p>
+</div>

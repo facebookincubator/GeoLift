@@ -1,0 +1,46 @@
+name: Feature Request
+description: Request a feature or improvement to GeoLift.
+labels: ["enhancement"]
+title: "[Feature Request]: "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for taking the time to request a feature.
+  - type: textarea
+    id: motivation
+    attributes:
+      label: Motivation
+      description: Describe the problem you would like this feature or improvement to solve.
+    validations:
+      required: true
+  - type: textarea
+    id: pitch
+    attributes:
+      label: Describe the solution you would like to see in GeoLift.
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Describe any alternatives you have considered.
+  - type: textarea
+    id: related
+    attributes:
+      label: Is this related to an existing issue in GeoLift or another repository? If so, link it here.
+  - type: dropdown
+    id: pull-request
+    attributes:
+      label: Pull request
+      description: Are you willing to open a pull request that implements this feature? See CONTRIBUTING.md.
+      options:
+        - "Yes"
+        - "No"
+  - type: checkboxes
+    id: terms
+    attributes:
+      label: Code of Conduct
+      description: By submitting this issue, you agree to follow the Code of Conduct in CODE_OF_CONDUCT.md.
+      options:
+        - label: I agree to follow the Code of Conduct
+          required: true

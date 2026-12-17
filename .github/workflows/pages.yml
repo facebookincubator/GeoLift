@@ -1,0 +1,85 @@
+name: Website
+
+# Builds the docs site in website/ and publishes it with GitHub Pages at
+# https://facebookincubator.github.io/GeoLift/ on every push to main that
+# changes it.
+#
+# Until launch the site is published encrypted: visitors see an "Updates
+# coming" page, and only the password in the repository secret SITE_PASSWORD
+# opens it (website/gate.py). The job refuses to publish if that secret is
+# missing. At launch, set the repository variable SITE_PUBLIC to "true" (and
+# delete SITE_PASSWORD) to publish the site openly.
+#
+# The jobs run only when the repository variable PAGES_ENABLED is "true". To
+# turn publishing on, set Settings > Pages > Source to "GitHub Actions", set
+# PAGES_ENABLED and SITE_PASSWORD, then run this workflow once (Actions >
+# Website > Run workflow). Never choose "Deploy from a branch" as the Pages
+# source: GitHub would then serve the repository's files, page sources
+# included, unencrypted. The build fails on a broken link, internal-looking
+# text or a leftover draft note, so none is published.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "website/**"
+      - ".github/workflows/pages.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: vars.PAGES_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+
+      - name: Build the site
+        shell: bash
+        env:
+          SITE_PASSWORD: ${{ secrets.SITE_PASSWORD }}
+          SITE_PUBLIC: ${{ vars.SITE_PUBLIC }}
+        run: |
+          if grep -rl 'draft-note' website/src/pages website/src/partials; then exit 1; fi
+          python website/build.py | tee build.log
+          if grep -q '^warning:' build.log; then exit 1; fi
+          if [ "$SITE_PUBLIC" = "true" ]; then
+            python website/check_public.py website/site
+            cp -r website/site out
+            cp website/404.html out/404.html
+          else
+            if [ -z "$SITE_PASSWORD" ]; then
+              echo "SITE_PASSWORD is not set, so the site would be published unprotected." >&2
+              exit 1
+            fi
+            pip install --quiet "cryptography>=42"
+            python website/bundle_spa.py --history website/site bundle.html
+            python website/gate.py bundle.html out
+          fi
+
+      - uses: actions/upload-pages-artifact@v4
+        with:
+          path: out
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

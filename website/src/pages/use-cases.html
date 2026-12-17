@@ -1,0 +1,127 @@
+<!-- title: Use cases -->
+<!-- description: How the pieces of {{project}} connect (Paths A, B and C), illustrative scenarios for each path and intervention, and what the first release supports. -->
+
+<p>Before you set up a study, choose its path and check that this release supports it.</p>
+<p>The holdout is declared through the Study Declaration API, with {{package}} or over HTTP. After the study, {{project}} analyzes a geo-by-day outcome panel that you supply; the API doesn't run the analysis or return geo-level outcomes.</p>
+<p>Every scenario chooses two things. The <strong>path</strong> says who chooses the holdout. The <strong>intervention</strong> says what changes at the start: <code>LAUNCH</code> or <code>GO_DARK</code>. The scenarios on this page are illustrative.</p>
+
+<h2>How the pieces connect</h2>
+<p>Each path first builds <code>SavedSettings</code>, holding the holdout geos, study dates, intervention and analysis specification. For a study you declare, save them before it starts. The same settings declare the study through the Study Declaration API and drive the analysis afterwards; for a study started elsewhere, they drive the analysis only.</p>
+<table>
+  <tr><th>Path</th><th>Who chooses the holdout</th><th>Settings from</th><th>Next</th><th>Shown in</th></tr>
+  <tr><td>A</td><td>{{project}}, from your historical geo-by-day outcomes, and it reports the MDE and power</td><td><code>GeoDesignConfig(holdout_share=...)</code>, then <code>SavedSettings.from_design</code></td><td>Submit to the API, then analyze</td><td><a href="set-up-a-study.html">Set up a study</a>, <a href="end-to-end.html#design-a-holdout-instead-optional">End to end</a></td></tr>
+  <tr><td>B</td><td>You, and {{project}} evaluates that holdout's MDE and power</td><td><code>GeoDesignConfig(holdout_geos=...)</code>, then <code>SavedSettings.from_design</code></td><td>Submit to the API, then analyze</td><td><a href="set-up-a-study.html">Set up a study</a>, <a href="end-to-end.html#design-a-holdout-instead-optional">End to end</a></td></tr>
+  <tr><td>C</td><td>You, as planned, with no {{project}} design</td><td><code>SavedSettings.from_holdout</code>, or <code>SavedSettings.from_study</code> for a study already declared through the API</td><td>Submit to the API, or for a study started elsewhere, go straight to analysis</td><td><a href="quickstart.html">Quick start</a>, <a href="end-to-end.html">End to end</a>, <a href="analyze-results.html">Analyze results</a></td></tr>
+</table>
+<p>Any submitted study can then be measured with {{project}} or with other tools. To create, read, update or stop a study over HTTP, see the <a href="declaration-api.html">Study Declaration API</a>. For covariates, non-daily panels, staggered starts or other estimators, see the <a href="api-reference.html#advanced-fit-models-directly">advanced section of the design and analysis reference</a>.</p>
+<p>On the simulated panel that ships with {{package}}, the three paths differ only in how they build the settings. The first two are the designs in <a href="set-up-a-study.html#1-optional-design-or-evaluate-the-holdout">Set up a study</a>:</p>
+<pre><code class="language-python">from datetime import datetime
+from zoneinfo import ZoneInfo
+
+from {{package}} import Columns, GeoDesignConfig, Intervention, SavedSettings, design_geo_study
+from {{package}}.datasets import simulated_example_panel
+
+PACIFIC = ZoneInfo("America/Los_Angeles")
+START = datetime(2030, 12, 16, tzinfo=PACIFIC)  # midnight Pacific
+END = datetime(2030, 12, 30, tzinfo=PACIFIC)    # midnight Pacific, exclusive
+COLUMNS = Columns(outcome_var="conversions", geo_var="geo", date_var="date")
+
+panel = simulated_example_panel()
+history = panel.query('date <= "2030-11-16"')
+
+# {{project}} chooses the holdout.
+design_a = design_geo_study(
+    GeoDesignConfig(
+        panel=history,
+        **COLUMNS,
+        intervention=Intervention.GO_DARK,  # you choose the intervention in every path
+        training_periods=56,
+        test_periods=14,
+        holdout_share=0.20,
+        forced_exposed_geos=["com-2007"],
+        effect_sizes=[0.05, 0.10],
+        effect_scale="relative",
+    )
+)
+settings_a = SavedSettings.from_design(design_a, start_time=START, end_time=END)
+
+# You choose the holdout, and {{project}} evaluates it.
+design_b = design_geo_study(
+    GeoDesignConfig(
+        panel=history,
+        **COLUMNS,
+        intervention=Intervention.GO_DARK,
+        training_periods=56,
+        test_periods=14,
+        holdout_geos=["com-2004", "com-2011", "com-2017"],
+    )
+)
+settings_b = SavedSettings.from_design(design_b, start_time=START, end_time=END)
+
+# A holdout planned without a {{project}} design.
+settings_c = SavedSettings.from_holdout(
+    holdout_geos=["com-2001", "com-2002"],
+    start_time=START,
+    end_time=END,
+    intervention=Intervention.GO_DARK,
+)</code></pre>
+<p>With your own IDs and token, each of these settings goes to <code>submit_geo_study</code> to declare the study, and later to <code>analyze_geo_study</code> with your outcome panel. <code>from_design</code> also saves the design's exposed arm and specification; <code>from_holdout</code> saves no estimator, so the analysis chooses one by <a href="analyze-results.html#model-selection">rolling-origin cross-validation</a>, as it does when a design defaulted the estimator.</p>
+
+<h3>LAUNCH or GO_DARK</h3>
+<p>You choose the intervention in every path; {{project}} never selects it.</p>
+<table>
+  <tr><th>Intervention</th><th>What changes at the start</th><th>Treated geos</th><th>An effective campaign shows</th></tr>
+  <tr><td><code>Intervention.LAUNCH</code></td><td>A campaign launches in the exposed geos; the holdout never receives it</td><td>The exposed geos; the holdout geos are donors</td><td>A positive effect</td></tr>
+  <tr><td><code>Intervention.GO_DARK</code></td><td>A running campaign stops delivering in the holdout geos</td><td>The holdout geos; the exposed geos are donors</td><td>A negative effect: the outcomes lost in the holdout</td></tr>
+</table>
+<p>Effect signs are never flipped. A study declared through the API on a running campaign is <code>GO_DARK</code>: the covered ads stop being delivered in its holdout geos. A campaign that launches at the study start is <code>LAUNCH</code>.</p>
+
+<h2>Measuring a new campaign (LAUNCH)</h2>
+<p><strong>Situation.</strong> A retailer wants to measure a new campaign on its own sales, not on Meta ad-attributed conversions.</p>
+<p><strong>How.</strong> {{project}} uses the retailer's historical sales by geo to select a holdout and report its MDE and power. The holdout markets remain unexposed while the campaign launches in the exposed markets. Afterwards the retailer estimates incremental sales from its own geo-level sales data. The exposed markets are the treated geos, so an effective campaign shows a positive effect.</p>
+<p><strong>Uses:</strong> <code>design_geo_study(GeoDesignConfig(holdout_share=..., intervention=Intervention.LAUNCH, ...))</code>, then <code>SavedSettings.from_design</code>, <code>submit_geo_study</code> and <code>analyze_geo_study</code>. See <a href="set-up-a-study.html">Set up a study</a> and the design section of <a href="end-to-end.html#design-a-holdout-instead-optional">End to end</a>.</p>
+
+<h2>Measuring an ongoing campaign (GO_DARK)</h2>
+<p><strong>Situation.</strong> A subscription business wants to measure the incremental impact of an existing Meta campaign on new paid subscriptions.</p>
+<p><strong>How.</strong> It uses historical daily subscriptions by geo to select a holdout among areas already receiving ads, and declares the holdout through the Study Declaration API. {{project}} then compares observed subscriptions in the held-out areas with what they would have been had advertising continued.</p>
+<p><strong>Uses:</strong> <a href="set-up-a-study.html">Set up a study</a>, or the design section of <a href="end-to-end.html#design-a-holdout-instead-optional">End to end</a>, with <code>Intervention.GO_DARK</code>. An effective campaign shows a negative effect: the subscriptions lost in the holdout.</p>
+
+<h2>Testing a holdout you've chosen</h2>
+<p><strong>Situation.</strong> An advertiser has already chosen both the intervention and the holdout, for example a <code>GO_DARK</code> study limited to a few states for operational reasons.</p>
+<p><strong>How.</strong> Pass the holdout and the intervention to <code>GeoDesignConfig(holdout_geos=..., intervention=...)</code> to see that exact assignment's MDE and power before submitting. Every other geo with training volume, except any you exclude, is exposed.</p>
+<p><strong>Uses:</strong> <a href="set-up-a-study.html">Set up a study</a>, then submit the settings from <code>SavedSettings.from_design</code>.</p>
+
+<h2>Declaring a planned holdout</h2>
+<p><strong>Situation.</strong> An advertiser's holdout geos and dates are already set by its own plan, and it doesn't need {{project}} to evaluate their MDE or power first.</p>
+<p><strong>How.</strong> Build settings with <code>SavedSettings.from_holdout</code> from the holdout geos, dates and intervention, and declare them with <code>submit_geo_study</code>. With <code>validate=True</code>, the call sends the request with <code>execution_options=["validate_only"]</code>. The Study Declaration API runs every check a real create runs and saves nothing, so you can check the study before creating it.</p>
+<p><strong>Uses:</strong> <a href="quickstart.html">Quick start</a>. To check the holdout's MDE first, see the <a href="#testing-a-holdout-you-ve-chosen">previous section</a>.</p>
+
+<h2>Analyzing studies run elsewhere</h2>
+<p><strong>Situation.</strong> A measurement partner has already run separate geo studies for individual advertisers outside {{project}}, on Meta or elsewhere, and wants a reproducible readout to compare against its own methodology.</p>
+<p><strong>How.</strong> For each advertiser, the partner builds settings with <code>SavedSettings.from_holdout</code> from that study's holdout geos, dates and intervention, and analyzes the advertiser's own daily outcome panel. For a study already declared through the Study Declaration API, <code>read_geo_study</code> and <code>SavedSettings.from_study(study, intervention=...)</code> build the settings from the stored study; pass the intervention, since the API doesn't store it. Apps outside Meta can't read a study that was stopped early or turned off (it reads as missing), so build that study's settings with <code>from_holdout</code>, ending at the stop time. The stored study also holds only the current holdout. If geos switched arms after the start, add them with <code>dataclasses.replace(settings, switched_geos=...)</code> so the analysis leaves them out. Keep the saved settings with every result: they record the package version.</p>
+<p><strong>Uses:</strong> <a href="analyze-results.html">Analyze results</a>.</p>
+
+<h2>Supported in this release</h2>
+<div class="callout note">
+  <p>{{project}}'s statistical library works for geo experiments in the United States and other regions, subject to the statistical requirements of the package. The Study Declaration API has separate access requirements, and its initial release is US-focused.</p>
+</div>
+<table>
+  <tr><th>Area</th><th>Supported</th><th>Not supported in this release</th></tr>
+  <tr><td>API geographies</td><td>US Comscore markets (<code>com-</code>), US states (<code>r-</code>), US ZIP codes (<code>z-1_</code>)</td><td>Areas outside the US</td></tr>
+  <tr><td>Analysis geographies</td><td>Any geo-by-day panel</td><td>Weekly panels in the geo workflow (planned)</td></tr>
+  <tr><td>Cells</td><td>Exactly one per study</td><td>Multi-cell studies (planned), in the API and in the geo workflow</td></tr>
+  <tr><td>Ad entities</td><td>Ad accounts, campaigns and ad sets; at least one per study</td><td></td></tr>
+  <tr><td>Holdout size</td><td>Up to 5,000 codes per cell, and up to 5,000 distinct codes per ad across {{project}} studies whose dates overlap</td><td>More than 5,000 codes in a cell, or more than 5,000 combined for any ad</td></tr>
+  <tr><td>Duration</td><td>Up to 180 days</td><td>Longer holdout windows</td></tr>
+  <tr><td>Ad categories</td><td>Standard ads</td><td>Housing, employment, credit, and financial products and services ads</td></tr>
+  <tr><td>Concurrency</td><td>{{project}} studies on different ads; a {{project}} study and a Conversion Lift study on the same ads</td><td>Two {{project}} studies on the same ads, unless they are set at different levels (for example, one on the ad account and one on a campaign)</td></tr>
+  <tr><td>Study fields</td><td>One cell with <code>exclusion_geo</code>; <code>treatment_percentage</code> and <code>control_percentage</code> left null</td><td>Objectives, and user holdouts set by percentage</td></tr>
+  <tr><td>Estimators</td><td>SC, ASC, SDID and GSDID, plus their no-intercept (<code>SC_noInt</code>, <code>ASC_noInt</code>) and time-weighted (SDID-TW, GSDID-TW) variants</td><td>DID, Mean2, staggered DID and regularized SC in the geo workflow; all four are available in <code>{{package}}.scmtools</code></td></tr>
+  <tr><td>Treatment timing</td><td>One shared start date</td><td>Staggered starts in the geo workflow</td></tr>
+  <tr><td>Design</td><td><code>LAUNCH</code> and <code>GO_DARK</code>, optional (Paths A and B); factor, random and best-of-n holdout search (<code>design_method</code>), and candidate lists (<code>design_geo_candidates</code>)</td><td>Heavy-up and multi-cell designs</td></tr>
+  <tr><td>Validation</td><td>In the API: <code>execution_options=["validate_only"]</code> on a create or update runs every check and saves nothing. In {{package}}: <code>submit_geo_study</code> and <code>update_geo_study</code> take <code>validate=True</code>, which sends the request that way</td><td>Validating a stop (<code>DELETE</code>) or a POST to a cell ID; <code>stop_geo_study</code> has no validate option</td></tr>
+  <tr><td>Treatment confirmation</td><td>Reading the study back confirms the declaration only, not that delivery has changed</td><td>Per-ad-set treatment status, webhooks</td></tr>
+  <tr><td>Results from the API</td><td>None: analyze your own geo-by-day outcomes</td><td>Per-geo delivery or results through the API</td></tr>
+  <tr><td>MMM integration</td><td>None</td><td>No built-in integration</td></tr>
+</table>
+<p>{{package}} checks each geo code's format before a call. Other rules, such as which geo levels and how many codes a study may use, are left to the API, which rejects a request that violates them; <a href="declaration-api.html#checks-and-errors">Study Declaration API</a> lists which side checks what. We aim to expand the Study Declaration API to more international markets over time. The table reflects the current release, not future availability.</p>

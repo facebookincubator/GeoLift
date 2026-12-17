@@ -1,0 +1,128 @@
+<!-- title: Poisson-fission cross-validation -->
+<!-- nav_title: Poisson-fission CV -->
+<!-- description: Cross-validate estimators on the whole pre-period by splitting each count outcome into independent pieces, instead of holding out time. -->
+<!-- layout: wide -->
+<!-- styles: methods/viz.css -->
+<!-- scripts: methods/d3.min.js, methods/common.js, methods/scenarios.js, methods/vg-common.js, methods/vg-fission.js -->
+<div class="mviz"><div id="method-root"></div></div>
+<div class="wide-prose">
+<h2>How {{project}} computes it</h2>
+<p>Data fission (Leiner, Duan, Wasserman &amp; Ramdas 2023) splits a single observation into parts that are statistically independent but together contain all the information of the original. For Poisson counts it is exact: if \(Y \sim \mathrm{Poisson}(\mu)\) and its events are distributed at random into \(K\) bins with equal probability, the bin counts are independent Poisson variables with mean \(\mu/K\). For a study with count outcome \(Y_{it}\) and <code>K</code> folds (default 5, <code>seed=0</code>):</p>
+<ol>
+  <li><strong>Split.</strong> Set the treated geos' outcomes from the start of treatment onward aside, so the scores can't depend on them. Keep donor outcomes over the full study, since SDID's time weights and GSDID's correction use them. In date, then geo, order, split each remaining \(Y_{it}\) into \(K\) pieces by a multinomial draw with equal probabilities.</li>
+  <li><strong>Train.</strong> For fold \(k\), fit the candidate on the outcome \(Y_{it} - Y_{it}^{(k)}\) with the real start date, in prediction-only mode.</li>
+  <li><strong>Predict the held-out piece.</strong> Divide the fitted counterfactual for the treated-geo average by \(K - 1\) to put it on the scale of one piece.</li>
+  <li><strong>Score on the pre-period only.</strong> Compare it with the held-out piece averaged over the treated geos, for every pre-period day, and take the mean squared error.</li>
+  <li><strong>Average.</strong> The objective is the mean of the \(K\) fold errors. Lower is better. If the split or any fold fails, the candidate scores infinity and is excluded, and its <code>error</code> says why.</li>
+</ol>
+<div class="math">\[\mathrm{CV}_{\text{fission}} = \frac{1}{K}\sum_{k=1}^{K} \frac{1}{T_{\text{pre}}} \sum_{t \lt t_0} \left( \bar Y^{(k)}_{\mathrm{tr},t} - \frac{\hat Y^{(-k)}_t}{K - 1} \right)^2\]</div>
+<p>With a fixed seed every candidate sees the same split, even if you shuffle the rows. The final fit uses the original outcomes, including the treated geos' post-period observations.</p>
+
+<h2>Requirements</h2>
+<ul>
+  <li><strong>Count outcomes.</strong> The outcome should be a non-negative integer count. Other values are rounded to the nearest integer and negative values are set to zero before splitting, with a warning (<code>Full-fission CV is suited to count outcomes; ... is rounded and clipped at zero to split it.</code>). Continuous outcomes such as revenue aren't appropriate. Use <a href="selection-rolling.html">rolling origin</a> for those.</li>
+  <li><strong>Enough events.</strong> Each piece carries roughly \(1/K\) of the counts. With very sparse outcomes (many zero geo-days) the pieces have a low signal-to-noise ratio and the score separates candidates poorly. A coarser geo level helps. In the scmtools call you can pass a smaller <code>K</code>, or use a weekly panel.</li>
+  <li><strong><code>K &ge; 2</code>.</strong> A smaller <code>K</code> raises <code>ValueError</code> before any fit. The default <code>K=5</code> trains each fold on 80% of the counts.</li>
+</ul>
+
+<h2>Fission versus rolling origin</h2>
+<table>
+  <tr><th></th><th>Poisson fission</th><th>Rolling origin</th></tr>
+  <tr><td>What is held out</td><td>Independent noise on every pre-period day</td><td>Blocks of pre-period days</td></tr>
+  <tr><td>Training window</td><td>The full pre-period, every fold</td><td>Shrinks with each fold</td></tr>
+  <tr><td>Scored days</td><td>All pre-period days</td><td>The last <code>n_folds &times; block_size</code> pre-period days</td></tr>
+  <tr><td>Mimics the real task</td><td>Partly: weights learned on the same days they are scored</td><td>Yes: forecast forward from a cutoff</td></tr>
+  <tr><td>Outcome types</td><td>Non-negative counts</td><td>Any</td></tr>
+  <tr><td>Key assumption</td><td>Poisson-like counts</td><td>The recent past resembles the test period</td></tr>
+  <tr><td>Best for</td><td>Short pre-periods, count outcomes</td><td>Long pre-periods, any outcome</td></tr>
+</table>
+
+<h2>Assumptions and caveats</h2>
+<p>Independence of the pieces is exact when, given the underlying rates, the counts are Poisson. Real advertising outcomes are often <strong>overdispersed</strong>: shocks that affect a geo's whole count (weather, local events) make the variance exceed the mean. Multinomial splitting then gives pieces that are independent only <em>conditional on</em> those shocks, and the shocks are shared by the training and held-out pieces, so the score treats them as signal.</p>
+<ul>
+  <li>Fission scores remain useful for <strong>ranking</strong> candidates against each other on the same study, which is how <code>select_estimator_by_cv</code> uses them.</li>
+  <li>Absolute fission errors understate true out-of-sample error under overdispersion, and the score can mildly favor estimators that track short-lived shocks. If your outcomes are strongly overdispersed, compare against rolling origin.</li>
+  <li>As with any prediction-error criterion, a better fission score is evidence about the <em>point</em> counterfactual, not about whether intervals are calibrated.</li>
+</ul>
+
+<h2>Worked example</h2>
+<p>In {{package}}, pass <code>selection="full_fission"</code> to <code>analyze_geo_study</code>, which uses <code>K=5</code> and <code>seed=0</code> (see <a href="model-selection.html">Model selection</a>). The scmtools call below runs the same objective on a <code>StudyConfig</code> you build yourself and exposes its settings. Here the study is the simulated panel, whose conversions are counts, after a holdout designed on its history went dark on Dec 16, 2030, with the lifted counts rounded back to whole numbers:</p>
+<pre><code class="language-python">import logging
+
+import numpy as np
+import pandas as pd
+from {{package}} import Columns, GeoDesignConfig, Intervention, design_geo_study
+from {{package}}.datasets import simulate_lift, simulated_example_panel
+from {{package}}.scmtools import StudyConfig
+from {{package}}.scmtools import select_estimator_by_cv
+
+logging.getLogger("{{package}}.scmtools.report").setLevel(logging.WARNING)  # hide the refits' fit reports
+
+COLUMNS = Columns(outcome_var="conversions", geo_var="geo", date_var="date")
+panel = simulated_example_panel()
+design = design_geo_study(
+    GeoDesignConfig(
+        panel=panel.query('date <= "2030-11-16"'),
+        **COLUMNS,
+        intervention=Intervention.GO_DARK,
+        training_periods=56,
+        test_periods=14,
+        holdout_share=0.20,
+        forced_exposed_geos=["com-2007"],
+    )
+)
+observed = simulate_lift(panel, design.holdout_geos, "2030-12-16", lift=-0.10)
+observed["conversions"] = observed["conversions"].round()
+observed["treated"] = observed["geo"].isin(design.holdout_geos).astype(int)
+assert (observed["conversions"] >= 0).all()
+assert np.allclose(observed["conversions"], observed["conversions"].round())   # integer counts
+
+study = StudyConfig(
+    panel=observed,
+    outcome_var="conversions",
+    unit_id_var="geo",
+    date_var="date",
+    treatment_var="treated",
+    treatment_ds="2030-12-16",
+)
+
+sel = select_estimator_by_cv(study, objective="full_fission", K=5, seed=0)
+print(f"winner: {sel.estimator}  (fission MSE {sel.score:.3f})")
+for c in sorted(sel.candidates, key=lambda c: c.score):
+    print(f"  {c.model:12s} {c.score:10.3f}  {c.error}")
+
+print(sel.model.result().summary())   # the winner, refit on the unsplit panel with inference</code></pre>
+<pre><code class="language-text">winner: GSDID_noTW  (fission MSE 28.745)
+  GSDID_noTW       28.745
+  GSDID            28.917
+  SDID_noTW        28.951
+  SDID             29.035
+ATT = -84.7311  95% CI [-99.1641, -70.2980]  (bootstrap/clt)  significant</code></pre>
+
+<h3>Sensitivity to the seed</h3>
+<p>The split is random, so scores carry Monte Carlo error. If two candidates are close, re-run with a few seeds before treating the ranking as decisive. Only the ranking matters here, so <code>inference=[]</code> skips inference in the refits:</p>
+<pre><code class="language-python">winners = [
+    select_estimator_by_cv(study, objective="full_fission", K=5, seed=s, inference=[]).estimator
+    for s in range(5)
+]
+print(pd.Series(winners).value_counts())</code></pre>
+<pre><code class="language-text">GSDID_noTW    2
+SDID_noTW     2
+GSDID         1
+Name: count, dtype: int64</code></pre>
+<p>All four candidates were within 1.0% of each other at seed 0, and GSDID (<code>"GSDID_noTW"</code> in code) was selected under only two of five seeds, so the ranking isn't decisive.</p>
+
+<h2>FAQs</h2>
+<h3>Can I use fission on revenue or other continuous outcomes?</h3>
+<p>No. Fission relies on splitting integer counts into independent pieces. Continuous values are rounded before splitting, which violates the property the method depends on. Use <code>objective="rolling_origin"</code> instead.</p>
+<h3>Is this the same as K-fold cross-validation over days?</h3>
+<p>No. Ordinary K-fold holds out whole days, which breaks the time structure synthetic-control weights depend on. Fission holds out a random share of every day's count, so every fold sees the complete pre-period calendar.</p>
+<h3>When is fission most useful?</h3>
+<p>When the outcome is a count and the pre-period is short, because rolling origin would have to shrink an already short training window. App installs, sign-ups and orders are typical.</p>
+
+<h2>References</h2>
+<ul>
+  <li>Leiner, J., Duan, B., Wasserman, L., &amp; Ramdas, A. (2023). Data fission: Splitting a single data point. <em>Journal of the American Statistical Association</em>.</li>
+  <li>Neufeld, A., Dharamshi, A., Gao, L. L., &amp; Witten, D. (2024). Data thinning for convolution-closed distributions. <em>Journal of Machine Learning Research</em>, 25.</li>
+</ul>
+</div>

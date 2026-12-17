@@ -1,0 +1,90 @@
+<!-- title: Benchmarks -->
+<!-- nav_title: Results -->
+<!-- description: How {{project}} compares with other open-source geo-experiment tools across simulation data sets. Includes a GeoLift simulation suite, GeoBench by Triple Whale, a synthetic e-commerce dataset, and simulations calibrated to Google GeoX's example data. The code behind each study is open source. -->
+
+<p>We compare {{project}}'s estimators with five widely used open-source geo-experiment tools and three causal-inference libraries on three simulation studies. Each study tests something different:</p>
+<ul>
+  <li><strong>GeoLift simulation suite.</strong> Each scenario adds one stress (dependence, outliers, spillovers, heterogeneous effects or confounded selection) over a grid of test-market counts, control counts and effect sizes, designed by the GeoLift team to mimic production constraints and abnormalities (<a href="#geolift-simulations">details</a>).</li>
+  <li><strong><a href="https://www.triplewhale.com/">Triple Whale</a> simulations.</strong> GeoBench by Triple Whale, designed independently by Triple Whale: 1,000 fully synthetic brands, modeled on real e-commerce shops and compared with them on more than 20 measures, from day-to-day noise and promotions to Black Friday spikes and how sales split across states. Every method reads the same random holdout for each brand, one that no library chose (<a href="#triple-whale-simulations">details</a>).</li>
+  <li><strong>GeoX simulations.</strong> Data calibrated to an example dataset from Google's open-source Meridian GeoX library. GeoX's stratified-sampling design algorithm picks each test's geos, the setting GeoX's TBR estimator is built for, and every comparison method reads those same designed tests (<a href="#geox-simulations">details</a>).</li>
+</ul>
+<p>All three studies appear in the chart and the results table. We also replicated Recast's published <a href="https://research.getrecast.com/geolift-sim-study">GeoLift simulation study</a>, and GeoLift performed strongly there as well. We intentionally leave its results out of this page because Recast's repository is not yet under a clear open-source license, and we'll be glad to publish them once it is.</p>
+
+<h2>Results</h2>
+<!-- include: perf-chart.html -->
+
+
+
+
+<h2>Simulation details</h2>
+<details class="expand">
+<summary><h3>GeoLift simulations</h3><span class="expand-blurb">Simulated daily geo panels with trends, seasonality and noise: a baseline plus five scenarios that each add one difficulty, such as spillovers or confounded test markets, with 1, 5 or 25 test markets and lifts from 0 to 15%.</span></summary>
+<div class="expand-body">
+<p>We built this suite to test each method against the problems real geo studies run into. It starts from a baseline panel, and each scenario adds one difficulty: correlated markets, outlier geos and a short history, spillovers to nearby controls, effects that vary across markets, or test markets that drift away from their controls. Every method reads the same simulated panels.</p>
+<table>
+  <tr><th>Component</th><th>Details</th></tr>
+  <tr><td>Data-generating process</td><td>A log-scale panel: geo baselines of varying size, a shared trend, two latent factors, seasonality and AR(1) noise. 90 pre-period and 30 test days.</td></tr>
+  <tr><td>Scenarios</td><td><strong>S1 Baseline</strong> &middot; <strong>S2 Dependence</strong> (stronger serial and cross-market correlation) &middot; <strong>S3 Robustness</strong> (wider size spread, outlier geos, test markets at the edge of the donor pool, 30-day pre-period) &middot; <strong>S4 Interference</strong> (the nearest 10% of controls receive a quarter of the effect; the estimand is the direct effect) &middot; <strong>S5 Heterogeneity</strong> (effects vary across test markets with their size) &middot; <strong>S6 Confounding</strong> (test markets are the geos most exposed to the latent trends, shifted further from the controls)</td></tr>
+  <tr><td>Test markets</td><td>1 (with 10 or 30 controls), 5 (with 3, 10 or 15) and 25 (with 13, 50 or 75)</td></tr>
+  <tr><td>Effects</td><td>Null (0%), 5%, 10% and 15% lift, 1,000 replications each. The lift is the average across test markets. In S5 with 5 or 25 test markets, where larger markets get larger lifts, the pooled lift averages 6.5 to 6.9%, 13.0 to 13.8% and 19.4 to 20.6%.</td></tr>
+  <tr><td>Estimand</td><td>Pooled lift: the total incremental outcome divided by the total counterfactual outcome across test markets and test days, from each replication's true counterfactual. It equals the configured lift whenever every test market has the same lift.</td></tr>
+  <tr><td>Replication code</td><td><a href="{{repo_url}}/tree/main/geolift/scmtools/benchmarks/canonical"><code>geolift/scmtools/benchmarks/canonical/</code></a></td></tr>
+  <tr><td>Results</td><td><a href="{{repo_url}}/tree/main/geolift/scmtools/benchmarks/results/no_library_designs"><code>geolift/scmtools/benchmarks/results/no_library_designs/</code></a></td></tr>
+</table>
+</div>
+</details>
+
+<details class="expand">
+<summary><h3>Triple Whale simulations</h3><span class="expand-blurb">GeoBench by Triple Whale, designed independently by Triple Whale: 1,000 fully synthetic brands, modeled on real e-commerce shops and compared with them on more than 20 measures, from day-to-day noise and promotions to Black Friday spikes and how sales split across states.</span></summary>
+<div class="expand-body">
+<p>Geo-experiment methods are usually tested on toy data that looks nothing like a real e-commerce brand, and research on real merchant data usually can't be shared or replicated. GeoBench fills that gap. Each brand has daily orders and revenue by US state, so anyone can replicate published findings or test their own geo-experiment methods on data that behaves like the real thing. Here each brand gets a random holdout that no library chose, and every method reads it with planted drops.</p>
+<table>
+  <tr><th>Component</th><th>Details</th></tr>
+  <tr><td>Source</td><td>GeoBench by Triple Whale (version 3), designed independently by Triple Whale</td></tr>
+  <tr><td>Data-generating process</td><td>Triple Whale's generator, modeled on its 1,000 largest US shops: 1,000 synthetic brands with daily orders and revenue in the 50 states and DC, October 2023 to December 2026 (1,159 days)</td></tr>
+  <tr><td>Design</td><td>A go-dark holdout for each brand that no library chose: states added in random order until the holdout holds roughly a target share of the brand's pre-period sales, drawn from 10% to 45%</td></tr>
+  <tr><td>Test markets</td><td>1 to 39 holdout states per brand (median 13), with the other states as controls</td></tr>
+  <tr><td>Effects</td><td>Planted drops of 0, 1, 2, 3, 5, 7.5, 10, 15, 20 and 30% in three 21-day windows per brand, each after a 365-day pre-period: 3,000 tests per drop</td></tr>
+  <tr><td>Estimand</td><td>The planted drop on the percent-lift scale, against the holdout's sales without it</td></tr>
+  <tr><td>Where it appears</td><td>The <a href="#results">results table and chart</a> (Triple Whale simulations, 10 cells, one per drop)</td></tr>
+  <tr><td>Replication code</td><td><a href="{{repo_url}}/tree/main/geolift/scmtools/benchmarks/triplewhale"><code>geolift/scmtools/benchmarks/triplewhale/</code></a></td></tr>
+  <tr><td>Results</td><td><a href="{{repo_url}}/tree/main/geolift/scmtools/benchmarks/results/no_library_designs"><code>geolift/scmtools/benchmarks/results/no_library_designs/</code></a></td></tr>
+</table>
+</div>
+</details>
+<details class="expand">
+<summary><h3>GeoX simulations</h3><span class="expand-blurb">Panels calibrated to the example data in Google's open-source Meridian GeoX library, with GeoX designing each test with the settings of Google's walkthrough, for 30-day tests at 0 to 10% lift read at 90%.</span></summary>
+<div class="expand-body">
+<p>Google's open-source Meridian GeoX library designs its own geo tests, and its TBR estimator is meant to be used with them. Here GeoX designs every test with the settings of Google's walkthrough notebook, and every method reads the same test, which compares the estimators in the setting GeoX is built for.</p>
+<table>
+  <tr><th>Component</th><th>Details</th></tr>
+  <tr><td>Source</td><td>The example data and design tools in Google's open-source <a href="https://github.com/google/meridian-geox">Meridian GeoX</a> library: 114 geos and a 91-day pretest</td></tr>
+  <tr><td>Data-generating process</td><td>Two generators calibrated to Google GeoX's example data: one that fits a log-scale model to it and resamples the residual day-to-day variation in blocks of days, and one fitted factor model. Each panel has 121 days; GeoX sees only the first 91 when it designs.</td></tr>
+  <tr><td>Design</td><td>GeoX's stratified design for each replication, with the walkthrough's settings (a 30-day holdback test, treated geos holding at most 30% of conversions) and GeoX's defaults (alpha 0.10, 80% power, two-sided); the best of its five designs by minimum detectable effect is kept. Every method reads GeoX's treated and control geos, less the geos and dates GeoX's quality checks exclude.</td></tr>
+  <tr><td>Effects</td><td>Null (0%), 1%, 2%, 5% and 10% lift over 30-day tests, 1,000 replications per generator, read at 90% intervals, GeoX's default (a 10% false-positive target)</td></tr>
+  <tr><td>Where it appears</td><td>The <a href="#results">results table and chart</a> (GeoX simulations, 10 cells)</td></tr>
+  <tr><td>Replication code</td><td><a href="{{repo_url}}/tree/main/geolift/scmtools/benchmarks/geox"><code>geolift/scmtools/benchmarks/geox/</code></a></td></tr>
+  <tr><td>Results</td><td><a href="{{repo_url}}/tree/main/geolift/scmtools/benchmarks/results/library_designs/geox"><code>geolift/scmtools/benchmarks/results/library_designs/geox/</code></a></td></tr>
+</table>
+</div>
+</details>
+
+<h3>Methods</h3>
+<table>
+  <tr><th>Component</th><th>Details</th></tr>
+  <tr><td>{{project}} methods</td><td>Each with its default inference: SC and ASC (test markets aggregated, placebo intervals); SDID, SDID-TW, GSDID and GSDID-TW, with placebo intervals for one test market and bootstrap for several; and <strong>CV-Rolling</strong> and <strong>CV-Fission</strong>, {{project}} with the estimator chosen for each study by <a href="selection-rolling.html">rolling-origin</a> (the default) or <a href="selection-fission.html">Poisson-fission</a> cross-validation from its default candidates (all eight SC, ASC, SDID and GSDID variants, with and without intercepts or time weights, for one test market; SDID and GSDID with and without time weights for several), then refit with the intervals above</td></tr>
+  <tr><td>Comparison tools</td><td>GeoLift-Legacy (the original R package), CausalPy, Google Matched Markets (TBR) and CausalImpact, at library defaults in every study except as listed in the <a href="{{repo_url}}/blob/main/geolift/scmtools/benchmarks/README.md#outside-tool-settings">benchmarks README</a>, with GeoLift-Legacy's intervals turned on and CausalPy with <a href="https://research.getrecast.com/geolift-sim-study">Recast's protocol</a>; plus Google GeoX: on the GeoX simulations, GeoX's own design and readout with the walkthrough's settings; in the other studies, GeoX's analysis of the given test group with its automatic geo and date exclusions (its default)</td></tr>
+  <tr><td>Comparison tools' code</td><td><a href="{{repo_url}}/tree/main/geolift/scmtools/benchmarks/external"><code>geolift/scmtools/benchmarks/external/</code></a></td></tr>
+  <tr><td>Other open-source libraries</td><td>fect (generalized synthetic control), diff-diff (SDID with placebo or bootstrap intervals) and azcausal (SDID and azcausal's own ASDID with placebo or jackknife intervals), run on the same cells</td></tr>
+</table>
+
+<h3>Metrics</h3>
+<p>Every method is scored on point accuracy (<a href="metrics.html#rmse">RMSE</a>), interval quality (<a href="metrics.html#interval-score">interval score</a>) and false positives (<a href="metrics.html#size">false positive rate</a>). See <a href="metrics.html">Metrics</a> for the definitions and how each was computed.</p>
+<p>The results table shows the median or the mean over each study's scenario cells. On All, each study tab's interval score, CI width, RMSE and absolute bias are divided by GeoLift-Legacy's over the same cells and combined across the studies by the geometric mean of those ratios, as Fleming &amp; Wallace (1986) recommend for normalized benchmark results (see <a href="metrics.html#median-and-mean">Median and mean</a>). Each study pools every test-market count. GeoLift simulations: 192 cells (six scenarios, eight panel shapes and four effect sizes; false positive rate from the 48 no-effect cells). Triple Whale: 10 cells (ten planted drops; false positive rate from the no-effect cell). GeoX simulations: 10 cells (two generators and five effect sizes, read at 90%; false positive rate from the 2 no-effect cells).</p>
+
+<h2>References</h2>
+<ul>
+  <li>Recast. <a href="https://research.getrecast.com/geolift-sim-study">GeoLift simulation study</a>.</li>
+  <li>Fleming, P. J., &amp; Wallace, J. J. (1986). How not to lie with statistics: The correct way to summarize benchmark results. <em>Communications of the ACM</em>, 29(3), 218&ndash;221.</li>
+  <li>Gneiting, T., &amp; Raftery, A. E. (2007). Strictly proper scoring rules, prediction, and estimation. <em>Journal of the American Statistical Association</em>, 102(477), 359&ndash;378.</li>
+</ul>

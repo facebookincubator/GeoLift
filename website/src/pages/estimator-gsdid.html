@@ -1,0 +1,30 @@
+<!-- title: Generalized synthetic DiD <span class="badge default">New in {{project}}</span> -->
+<!-- nav_title: Generalized SDID (GSDID) <span class="badge default">New</span> -->
+<!-- description: Generalized SDID keeps everything SDID does, then adds a ridge-regression correction, applied period by period, for the pre-period pattern SDID couldn't fit. -->
+<!-- layout: wide -->
+<!-- styles: methods/viz.css -->
+<!-- scripts: methods/d3.min.js, methods/common.js, methods/scenarios.js, methods/gsdid.js -->
+<div class="callout new"><p>Generalized synthetic difference-in-differences is a new estimator introduced by {{project}}. It brings the ridge augmentation of augmented synthetic control (Ben-Michael, Feller &amp; Rothstein 2021) to synthetic difference-in-differences (Arkhangelsky et al. 2021). It keeps SDID's unit weights and corrects period by period for the patterns the donors can't reproduce; GSDID-TW (<code>"GSDID"</code> in code) also keeps SDID-TW's time weights. When no estimator is set, GSDID (<code>"GSDID_noTW"</code> in code) is {{project}}'s default for two or more test geos.</p></div>
+
+<div class="mviz"><div id="method-root"></div></div>
+<div class="wide-prose">
+<h2>The model</h2>
+<p>On every model page, \(Y_t\) is the test-geo outcome in period \(t\) (with several test geos, their average, or their sum when <code>aggregation_method="sum"</code> is set on <code>GeoDesignConfig</code>) and \(Y_{jt}\) the outcome of donor \(j = 1, \ldots, J\). The test starts at \(t_0\), leaving \(T_{\text{pre}}\) periods before it and \(T_{\text{post}}\) after. Stacking the pre-period gives the test-geo vector \(a\) (length \(T_{\text{pre}}\)) and the donor matrix \(B\) (\(T_{\text{pre}} \times J\)), whose column \(x_j\) is donor \(j\)'s pre-period profile.</p>
+
+<p>GSDID fits SDID exactly as on the <a href="estimator-sdid.html">SDID page</a>, giving \(\hat\omega\), \(\hat\lambda\) and \(\hat\tau_{\text{SDID}}\), then subtracts a ridge correction for the pre-period imbalance that simplex weights can't close:</p>
+<div class="math">\[\hat\tau_{\text{GSDID}} = \hat\tau_{\text{SDID}} - c\]</div>
+<h3>Step 1: SDID-adjusted donor outcomes</h3>
+<div class="math">\[g_{jt} = Y_{jt} - \sum_{s \lt t_0} \hat\lambda_s Y_{js}, \qquad g_j = \frac{1}{T_{\text{post}}} \sum_{t \ge t_0} g_{jt} = \bar Y_{j,\text{post}} - \hat\lambda^{\top} x_j\]</div>
+<p>\(g_j\) is the donor-side term of SDID's double difference: how far donor \(j\) moved from its time-weighted baseline. Regressing this adjusted outcome, rather than the raw post-period mean, lets the correction remove the whole imbalance. GSDID uses uniform time weights here, \(\hat\lambda_s = 1/T_{\text{pre}}\); GSDID-TW uses SDID-TW's fitted \(\hat\lambda\).</p>
+<h3>Step 2: ridge weights from the remaining imbalance</h3>
+<div class="math">\[\hat w_{\text{ridge}} = \left(a - B\hat\omega\right)^{\top} \left(\tilde B\tilde B^{\top} + \alpha I\right)^{-1} \tilde B\]</div>
+<p>This is the weight form of Ben-Michael, Feller &amp; Rothstein's ridge augmentation, applied to SDID's imbalance \(a - B\hat\omega\). As on the <a href="estimator-asc.html">ASC page</a>, \(\tilde B\) is \(B\) with each period's average across donors subtracted, so \(\hat w_{\text{ridge}}\) sums to zero.</p>
+<h3>Step 3: the correction</h3>
+<div class="math">\[c_t = \sum_{j=1}^{J} \hat w_{\text{ridge},j}\, g_{jt}, \qquad c = \frac{1}{T_{\text{post}}} \sum_{t \ge t_0} c_t = \sum_{j=1}^{J} \hat w_{\text{ridge},j}\, g_j\]</div>
+<p>The counterfactual is SDID's plus the period's correction, \(\hat Y^{\text{GSDID}}_t(0) = \hat Y^{\text{SDID}}_t(0) + c_t\). The unit weights \(\hat\omega\) never leave the simplex, so the weighted two-way fixed-effects estimand and every SDID inference engine stay valid.</p>
+<h3>Choosing the penalty</h3>
+<p>With <code>ridge_alpha=None</code> (the default), \(\alpha\) is chosen by leave-one-donor-out cross-validation: each donor is one observation in the ridge regression of \(g_j\) on \(x_j\), with an unpenalized intercept. The grid matches ASC's (20 values from the largest eigenvalue of \(\tilde B\tilde B^{\top}\) toward \(10^{-8}\) of it), and the largest \(\alpha\) within one standard error of the minimum error is kept (<code>min_1se=True</code>). Every inference refit, including each bootstrap draw, reuses the main fit's \(\alpha\).</p>
+<p>The walkthrough above shows GSDID-TW and simplifies it in three ways. Its SDID-TW step uses \(\zeta\) directly (<code>cv_for_regularization=False</code>), as on the SDID page. It doesn't center the donors, so its ridge regression has no intercept, its \(\alpha\) grid starts from the uncentered \(B\), and its \(\hat w_{\text{ridge}}\) need not sum to zero. It keeps the \(\alpha\) with the lowest cross-validation error instead of applying the one-standard-error rule. {{project}}'s estimate on the same data therefore differs from the one shown.</p>
+<p>Uncertainty: inherited from SDID. The <a href="variance-placebo.html">studentized placebo</a> is used for one test geo, and the <a href="variance-bootstrap.html">cluster bootstrap</a> for two or more kept as separate units. Setting <code>aggregation_method</code> collapses the test geos into one unit, so the placebo is used instead.</p>
+</div>
+<noscript><p>This page is an interactive walkthrough and needs JavaScript.</p></noscript>

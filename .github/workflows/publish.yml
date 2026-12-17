@@ -1,0 +1,44 @@
+name: Publish
+
+# Builds the sdist and wheel and publishes them to PyPI when a GitHub release is
+# published. Publishing uses PyPI Trusted Publishing (OIDC), so no API token is
+# stored in GitHub. One-time setup: on https://pypi.org, add a Trusted
+# Publisher (a pending publisher before the first release) with this
+# repository's owner and name, workflow publish.yml and environment pypi. See
+# https://docs.pypi.org/trusted-publishers/.
+
+on:
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Build sdist and wheel
+        run: pipx run build
+
+      - uses: actions/upload-artifact@v5
+        with:
+          name: dist
+          path: dist/
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    environment: pypi
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v5
+        with:
+          name: dist
+          path: dist/
+
+      - name: Publish to PyPI
+        uses: pypa/gh-action-pypi-publish@release/v1

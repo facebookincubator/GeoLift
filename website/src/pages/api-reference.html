@@ -1,0 +1,339 @@
+<!-- title: Design and analysis reference -->
+<!-- nav_title: Study design and analysis -->
+<!-- description: Every {{package}} name for designing and analyzing a study, with signatures and defaults: design, candidate designs, settings, the analysis arguments, result fields, status values and summaries, panel helpers, the {{package}}.datasets examples and the {{package}}.scmtools entry points for advanced use. -->
+
+<p>The names that design and analyze a study, with signatures, defaults, result fields, status values and summaries. They run on your machine; only <code>analyze_geo_study</code> with <code>connection</code> reads a declared study back from Meta. The functions that declare and manage a study on Meta are on the <a href="declaration-api.html">Study Declaration API</a> page. For the workflow, start with the <a href="quickstart.html">Quick start</a>. Import every name on this page from <code>{{package}}</code> unless it says otherwise. Names load on first use, so importing the package is quick. Two submodules complete it: <code>{{package}}.datasets</code>, a simulated panel for examples, and <code>{{package}}.scmtools</code>, the estimator engine for advanced use.</p>
+
+<h2>Public names</h2>
+<table class="params">
+  <tr><th>Module</th><th>Names</th></tr>
+  <tr><td><a href="api-reference.html#design">design</a></td><td><code>design_geo_study</code>, <code>GeoDesignConfig</code>, <code>GeoDesignResult</code>, <code>ExcludedGeo</code>, <code>Intervention</code>, <code>Columns</code></td></tr>
+  <tr><td><a href="api-reference.html#candidate-designs">candidates</a></td><td><code>design_geo_candidates</code>, <code>evaluate_geo_design_candidate</code>, <code>GeoDesignCandidate</code>, <code>GeoDesignCandidatesResult</code>, plus <code>CandidateMethod</code> from the engine</td></tr>
+  <tr><td><a href="api-reference.html#settings">declaration</a></td><td><code>SavedSettings</code></td></tr>
+  <tr><td><a href="api-reference.html#analysis">analysis</a></td><td><code>analyze_geo_study</code>, <code>GeoAnalysis</code>, <code>SelectionRecord</code>, <code>ALL_OTHER_GEOS</code>, <code>DEFAULT_TIMEZONE</code></td></tr>
+  <tr><td><a href="api-reference.html#panel-helpers">geo</a></td><td><code>treated_and_donor_geos</code>, <code>check_daily_calendar</code>, <code>geo_study_config</code></td></tr>
+  <tr><td><a href="api-reference.html#datasets">datasets</a></td><td><code>simulated_example_panel</code>, <code>simulate_lift</code>, imported from <code>{{package}}.datasets</code></td></tr>
+  <tr><td><a href="api-reference.html#advanced-fit-models-directly">scmtools</a></td><td>The estimator engine, imported from <code>{{package}}.scmtools</code></td></tr>
+</table>
+<p>The module column says where each name is defined. Import the names in the first five rows from <code>{{package}}</code> itself, as <code>from {{package}} import analyze_geo_study</code>. Import the datasets functions from <code>{{package}}.datasets</code> and the engine from <code>{{package}}.scmtools</code>. The other names in the declaration and geo modules, and the submission module, are in the Study Declaration API page's <a href="declaration-api.html#geolift-function-reference">function reference</a>.</p>
+
+<h2>Design</h2>
+<div class="api"><div class="sig">{{package}}.<span class="name">design_geo_study</span>(config)</div><div class="body">
+<p>Proposes holdout and exposed geos, or evaluates exactly the holdout in <code>config.holdout_geos</code>, and estimates the minimum detectable effect (MDE). Returns a <code>GeoDesignResult</code>. Insufficient history, infeasible constraints and failed holdout searches are reported in <code>assignment_status</code>, not raised. Fit and inference failures are reported in <code>detectability</code> and keep the assignment. Raises <code>TypeError</code> or <code>ValueError</code> for a malformed panel or setting. See <a href="set-up-a-study.html">Set up a study</a>.</p>
+</div></div>
+
+<div class="api"><div class="sig">{{package}}.<span class="name">GeoDesignConfig</span>(*, panel, outcome_var, geo_var, date_var, intervention, training_periods, test_periods, holdout_share=None, holdout_geos=None, &hellip;)</div><div class="body">
+<p>The design request, keyword-only. A geo's volume is its <code>volume_var</code> (by default the outcome) summed over the training days. Geos with no training volume are left out, and at least five geos must remain.</p>
+<table class="params">
+  <tr><th>Field</th><th>Default</th><th>Description</th></tr>
+  <tr><td>panel</td><td>Required</td><td>Daily panel, one row per geo and day.</td></tr>
+  <tr><td>outcome_var, geo_var, date_var</td><td>Required</td><td>Outcome, geo ID and date columns; unpack a <code>Columns</code> with <code>**</code>. Geo IDs must be all integers or all strings, and strings to save settings.</td></tr>
+  <tr><td>intervention</td><td>Required</td><td><code>Intervention.LAUNCH</code> or <code>Intervention.GO_DARK</code>, or its string.</td></tr>
+  <tr><td>training_periods</td><td>Required</td><td>Days used for volume, eligibility and the holdout search; at least 2. Fewer than twice <code>test_periods</code> warns.</td></tr>
+  <tr><td>test_periods</td><td>Required</td><td>Days after training, used only for the MDE, and the length of each MDE window.</td></tr>
+  <tr><td>holdout_share</td><td>None</td><td>Target share of total volume in the holdout, in (0, 1). Required unless <code>holdout_geos</code> is set. Under GO_DARK it also sets the default <code>max_geo_share</code>.</td></tr>
+  <tr><td>holdout_geos</td><td>None</td><td>A holdout chosen in advance: evaluated exactly, with every other positive-volume geo exposed and no search. Leave <code>holdout_share</code>, the forced geos, the per-geo limits, <code>min_holdout_geos</code> and the sampling settings unset.</td></tr>
+  <tr><td>volume_var</td><td>None</td><td>Column that sizes the arms instead of the outcome, such as budget; a column of ones splits geo counts.</td></tr>
+  <tr><td>evaluation_end_ds</td><td>None</td><td>Last day of the design window; by default the last day of any geo not excluded.</td></tr>
+  <tr><td>target_power</td><td>0.80</td><td>Power the MDE is solved for.</td></tr>
+  <tr><td>effect_sizes, effect_scale</td><td>None</td><td>Effects to report power at, on the <code>"relative"</code> or <code>"average"</code> (outcome units per day) scale. <code>effect_sizes</code> needs <code>effect_scale</code>.</td></tr>
+  <tr><td>confidence_level</td><td>0.95</td><td>Confidence level of the test the MDE assumes, and of the MDE and power intervals.</td></tr>
+  <tr><td>ci_tails</td><td><code>"two"</code></td><td><code>"lower"</code> or <code>"upper"</code> names the finite bound of a one-sided test registered in advance; <code>"lower"</code> tests a positive effect.</td></tr>
+  <tr><td>mde_windows</td><td>4</td><td>Consecutive windows of <code>test_periods</code> days the MDE uses, newest first, each assumed to hold no effect; 1 gives the one-window MDE. With 2 or more, the standard error can also grow with the effect (not with a placebo standard error or one treated series: a single geo, or geos averaged or summed into one); when it does and power never reaches <code>target_power</code>, the status is <code>"unreachable"</code> and the design reports the peak power instead. Windows after the first reuse days the holdout was chosen on, so a designed holdout can make the MDE optimistic; nothing warns about this. Separately, when the standard error can grow with the effect and there are fewer than 6 treated geos, the design warns that the MDE may be optimistic.</td></tr>
+  <tr><td>mde_test_periods</td><td>None</td><td>Test lengths in days to also report the MDE at, in <code>mde_by_test_periods</code>, keeping the holdout, estimator and inference; each at most <code>test_periods</code>. None takes the weekly lengths below <code>test_periods</code> and <code>test_periods</code> itself (7 and 14 for 14 days); <code>[]</code> reports none.</td></tr>
+  <tr><td>estimator</td><td>None</td><td>None: the MDE assumes ASC for one treated geo and GSDID (<code>GSDID_noTW</code> in code) for more, and <code>analyze_geo_study</code> chooses by rolling-origin cross-validation. Or <code>"SC"</code>, <code>"ASC"</code>, <code>"SDID"</code>, <code>"GSDID"</code>, or a variant: <code>SC_noInt</code> and <code>ASC_noInt</code> drop the intercept, <code>SDID_noTW</code> and <code>GSDID_noTW</code> drop the time weights.</td></tr>
+  <tr><td>inference</td><td>None</td><td>Inference specs from <code>{{package}}.scmtools</code> (<code>Bootstrap</code>, <code>Conformal</code>, <code>Jackknife</code>, <code>Permutation</code>, <code>Placebo</code>), e.g. <code>[Placebo(ci_method="clt")]</code>. None uses the estimator's default; <code>[]</code> disables inference, and so the MDE.</td></tr>
+  <tr><td>aggregation_method</td><td>None</td><td><code>"mean"</code> or <code>"sum"</code> to combine the treated geos; <code>"mean"</code> for SC or ASC with several treated geos.</td></tr>
+  <tr><td>excluded_geos</td><td>()</td><td>Geos kept out of both arms and the total volume. To design on a subset of geos, filter the panel instead.</td></tr>
+  <tr><td>forced_holdout_geos, forced_exposed_geos</td><td>()</td><td>Geos placed in an arm before the search. The per-geo limits don't apply to forced holdout geos.</td></tr>
+  <tr><td>max_geo_share</td><td>None</td><td>Per-geo cap: a geo with at least this share of total volume can't be held out. None caps at a fifth of <code>holdout_share</code> under GO_DARK (4% for a 20% target) and sets no cap under LAUNCH or for a fixed <code>holdout_geos</code>. When the search can't meet the GO_DARK default, the design reruns without it and warns; a value you set never falls back, and <code>max_geo_share=1.0</code> designs without the default.</td></tr>
+  <tr><td>min_geo_outcome, max_geo_outcome</td><td>None</td><td>Per-geo floor and ceiling on the training outcome total, both inclusive and independent of <code>volume_var</code>: a geo below the floor or above the ceiling can't be held out.</td></tr>
+  <tr><td>min_holdout_geos</td><td>None</td><td>Fewest geos in the holdout, forced geos included; the search keeps holding out geos past <code>holdout_share</code> until it holds this many.</td></tr>
+  <tr><td>zero_fill</td><td>False</td><td>Treat missing geo-days as zero. A day missing for every geo still raises.</td></tr>
+  <tr><td>design_method</td><td><code>"factor"</code></td><td><code>"factor"</code>, <code>"random"</code> or <code>"best_of_n"</code>: how the holdout search draws assignments, respecting forced geos and eligibility. Best-of-n point-fits up to <code>n_designs</code> draws, shortlists up to <code>n_shortlist</code> with the smallest absolute estimates on the validation days, runs inference only on those, and keeps the lowest usable MDE.</td></tr>
+  <tr><td>random_seed</td><td>0</td><td>Nonnegative integer seed for assignment sampling.</td></tr>
+  <tr><td>budget_aware</td><td>False</td><td>For random and best-of-n sampling, prefer geos that fit the unused holdout target, taking the smallest geo that crosses it when none fits. Whole geos can exceed the target.</td></tr>
+  <tr><td>n_designs, n_shortlist</td><td>20, 5</td><td>For <code>"best_of_n"</code>: the most draws to point-fit, and the most point fits to shortlist.</td></tr>
+  <tr><td>validation_periods</td><td>None</td><td>Final training days that best-of-n validates on; by default <code>test_periods</code>. The final test block stays reserved.</td></tr>
+</table>
+<p>The config also exposes <code>design</code>, the engine's <code>DesignConfig</code> that these settings map to.</p>
+</div></div>
+
+<div class="api"><div class="sig">{{package}}.<span class="name">GeoDesignResult</span></div><div class="body">
+<p>The proposed assignment, its detectability, and how it was made. Geo IDs ascend. An unavailable MDE never withdraws an assignment.</p>
+<table class="params">
+  <tr><th>Field</th><th>Description</th></tr>
+  <tr><td>assignment_status, assignment_reason</td><td><code>"assigned"</code>, <code>"insufficient_history"</code>, <code>"infeasible"</code> or <code>"search_failed"</code>, and why it isn't <code>"assigned"</code>.</td></tr>
+  <tr><td>intervention, requested_holdout_share</td><td>As requested; the share is None when <code>holdout_geos</code> fixed the holdout.</td></tr>
+  <tr><td>holdout_geos, exposed_geos</td><td>Unexposed and exposed geos.</td></tr>
+  <tr><td>treated_geos, donor_geos</td><td>Geos that receive the intervention (exposed under LAUNCH, holdout under GO_DARK), and the donors.</td></tr>
+  <tr><td>realized_holdout_share, realized_holdout_volume</td><td>The holdout's share of total volume, and its volume.</td></tr>
+  <tr><td>volume_denominator, excluded_volume</td><td>Total volume, and the volume of the geos you excluded.</td></tr>
+  <tr><td>detectability</td><td>MDE and power: <code>status</code>, <code>reason</code>, <code>relative_mde</code>, <code>target_power</code>, <code>power_curve</code>, the fitted <code>mde</code>, the windows it used in <code>mde_windows_used</code>, and the estimator's default inference. <code>relative_mde_interval</code> and <code>average_mde_interval</code> hold the MDE's intervals, and <code>power_curve_interval</code> the power band at each effect, at the design's confidence level. An unreachable design has no MDE and keeps its power curve, with the peak power in <code>mde_peak</code>. <code>power(effect_sizes, effect_scale)</code> and <code>power_interval(effect_sizes, effect_scale)</code> give the power and its band at other effects without a refit.</td></tr>
+  <tr><td>specification</td><td>The analysis settings that <code>SavedSettings.from_design</code> freezes.</td></tr>
+  <tr><td>excluded_geos, ineligible_holdout_geos</td><td><code>ExcludedGeo</code> records: geos in neither arm, and geos the per-geo limits kept out of the holdout.</td></tr>
+  <tr><td>unmet_constraints, validity_warnings</td><td>Constraints an infeasible request cannot meet, and the text of each warning about the design's validity.</td></tr>
+  <tr><td>window, provenance, zero_filled_cells</td><td>The days read; the settings and hash behind the assignment, for audit; and the geo-days <code>zero_fill</code> filled.</td></tr>
+  <tr><td>mde_by_test_periods</td><td>A table with one row per <code>mde_test_periods</code> length in days: the relative MDE with its interval, the windows used (the same at every length unless a window's fit failed), the status and its reason. None when no lengths were requested.</td></tr>
+  <tr><td>design</td><td>The engine's <code>DesignResult</code> behind this one.</td></tr>
+  <tr><td>summary(), to_dict(), to_json()</td><td>A plain-text overview, also the repr (see <a href="api-reference.html#summaries">Summaries</a>), and a JSON-ready record.</td></tr>
+  <tr><td>plot(**kwargs)</td><td>Shows the power curve, where the band is the power interval and the whisker through the MDE dot is the MDE interval, then the MDE by test length when <code>mde_by_test_periods</code> was computed. It uses the {{project}} style unless <code>style</code> is passed (<code>style="classic"</code> for the engine's). Other keywords, such as <code>labels</code> and <code>effect_scale</code>, pass to the engine's plot. Returns nothing, so the call prints nothing after the figures.</td></tr>
+  <tr><td>figures(**kwargs)</td><td>The same figures as plotly figures, power curve first, without showing them; it takes the same keywords as <code>plot</code>.</td></tr>
+</table>
+</div></div>
+
+<div class="api"><div class="sig">{{package}}.<span class="name">ExcludedGeo</span>(geo, reason)</div><div class="body">
+<p>A geo kept out of both arms or out of the holdout. <code>reason</code> is <code>"caller_excluded"</code>, <code>"zero_training_volume"</code>, <code>"below_min_geo_outcome"</code>, <code>"above_max_geo_outcome"</code> or <code>"at_or_above_max_geo_share"</code>.</p>
+</div></div>
+
+<div class="api"><div class="sig">{{package}}.<span class="name">Intervention</span></div><div class="body">
+<p>A string enum. <code>LAUNCH</code>: exposure turns on in the treated geos, which form the exposed arm. <code>GO_DARK</code>: exposure turns off in the treated geos, which form the holdout. The strings <code>"LAUNCH"</code> and <code>"GO_DARK"</code> are accepted wherever an intervention is. Effect signs are never flipped, so an effective campaign gives a positive LAUNCH effect and a negative GO_DARK effect.</p>
+</div></div>
+
+<div class="api"><div class="sig">{{package}}.<span class="name">Columns</span>(*, outcome_var, geo_var, date_var)</div><div class="body">
+<p>A typed dict of the panel's column names, to unpack with <code>**</code> into <code>GeoDesignConfig</code>, <code>analyze_geo_study</code> and <code>geo_study_config</code>.</p>
+</div></div>
+
+<h2>Candidate designs</h2>
+<p>These generate several holdouts for one request, score each on training days only, and evaluate only the one you choose on the test days.</p>
+<div class="api"><div class="sig">{{package}}.<span class="name">design_geo_candidates</span>(config, *, methods=("random",), n_candidates=10, max_draws=100, validation_periods=None)</div><div class="body">
+<p>Generates up to <code>n_candidates</code> unique geo assignments for the request in <code>config</code>, a <code>GeoDesignConfig</code>, and validates each on the last <code>validation_periods</code> training days, by default the config's <code>validation_periods</code> or else <code>test_periods</code>. The final test days never rank them. <code>methods</code> are <code>"factor"</code>, <code>"random"</code> or <code>CandidateMethod</code> values, run in turn: factor runs once, and random repeats within <code>max_draws</code> draws in all. The GO_DARK default <code>max_geo_share</code> and its fallback apply as in <code>design_geo_study</code>. When the search is exhausted, it returns fewer candidates with a reason. Returns a <code>GeoDesignCandidatesResult</code>.</p>
+<p><strong>Raises</strong> <code>ValueError</code> if <code>config.holdout_geos</code> is set; evaluate a fixed holdout with <code>design_geo_study</code>.</p>
+</div></div>
+
+<div class="api"><div class="sig">{{package}}.<span class="name">evaluate_geo_design_candidate</span>(result, candidate_id)</div><div class="body">
+<p>Evaluates the chosen candidate on the reserved test days, reusing the panel snapshot in <code>result</code>, and returns a <code>GeoDesignResult</code> with its MDE and specification, which <code>SavedSettings.from_design</code> takes as it takes any design. Raises <code>ValueError</code> for an unknown ID.</p>
+</div></div>
+
+<div class="api"><div class="sig">{{package}}.<span class="name">GeoDesignCandidatesResult</span></div><div class="body">
+<table class="params">
+  <tr><th>Field</th><th>Description</th></tr>
+  <tr><td>candidates</td><td><code>GeoDesignCandidate</code> records, in the order generated.</td></tr>
+  <tr><td>status, reason, termination</td><td><code>"complete"</code> when <code>n_candidates</code> were found, <code>"partial"</code> when fewer were, or a design failure status (<code>"infeasible"</code>, <code>"insufficient_history"</code>, <code>"search_failed"</code>); why; and what stopped the search.</td></tr>
+  <tr><td>best</td><td>The candidate with the lowest validation score, or None when none has one.</td></tr>
+  <tr><td>methods, requested_candidates,<br>validation_periods, draws,<br>duplicates, trials, window</td><td>The methods run, <code>n_candidates</code>, the validation days, the draws made, how many repeated an earlier assignment, a record of every draw, and the days read.</td></tr>
+  <tr><td>design</td><td>The engine's <code>DesignCandidatesResult</code> behind this one.</td></tr>
+  <tr><td>to_dict(), to_json()</td><td>A JSON-ready record in geo terms. It leaves out the panel, so keep the live result to evaluate a candidate.</td></tr>
+</table>
+</div></div>
+
+<div class="api"><div class="sig">{{package}}.<span class="name">GeoDesignCandidate</span></div><div class="body">
+<table class="params">
+  <tr><th>Field</th><th>Description</th></tr>
+  <tr><td>candidate_id</td><td>The assignment hash; pass it to <code>evaluate_geo_design_candidate</code>.</td></tr>
+  <tr><td>design</td><td>A <code>GeoDesignResult</code> with the arms, holdout share and excluded geos. Its <code>detectability</code> is <code>not_evaluated</code>.</td></tr>
+  <tr><td>validation, score</td><td>The detectability on the validation days, and the score that ranks the candidate: the relative MDE there (the average MDE for an average-scale request), or None when validation can't rank it. Lower is better.</td></tr>
+  <tr><td>sources</td><td>Each method, seed and draw that produced the assignment.</td></tr>
+  <tr><td>to_dict()</td><td>A JSON-ready record.</td></tr>
+</table>
+</div></div>
+
+<div class="api"><div class="sig">{{package}}.<span class="name">CandidateMethod</span>(name, budget_aware=False)</div><div class="body">
+<p>An assignment method for <code>methods</code>: <code>name</code> is <code>"factor"</code> or <code>"random"</code>, and <code>budget_aware</code> applies to random sampling only. The string <code>"random"</code> takes <code>budget_aware</code> from the config.</p>
+</div></div>
+
+<h2>Settings</h2>
+<div class="api"><div class="sig">{{package}}.<span class="name">SavedSettings</span>(*, holdout_geos, start_time, end_time, intervention, specification, exposed_geos=None, switched_geos=(), study_id=None, canceled_time=None, timezone=None, package_versions={"{{package}}": __version__}, schema_version=1)</div><div class="body">
+<p>What a study's analysis reads, each value once, saved before the study starts. It is frozen. Times are timezone-aware datetimes in whole seconds, and the end is exclusive.</p>
+<table class="params">
+  <tr><th>Field</th><th>Description</th></tr>
+  <tr><td>holdout_geos</td><td>Holdout (unexposed) geo IDs: at least one, strings, no repeats. The declaration's <code>exclusion_geo</code>.</td></tr>
+  <tr><td>start_time, end_time</td><td>Study start and end; the end is after the start.</td></tr>
+  <tr><td>intervention</td><td><code>Intervention</code> or its string.</td></tr>
+  <tr><td>specification</td><td>The frozen analysis specification, such as <code>GeoDesignResult.specification</code>; stored as a JSON copy.</td></tr>
+  <tr><td>exposed_geos</td><td>The exposed arm, sorted, once known. <code>from_design</code> saves it and <code>analyze_geo_study</code> records the arm it analyzed. When set, <code>ALL_OTHER_GEOS</code> analyzes this arm.</td></tr>
+  <tr><td>switched_geos</td><td>Geos that changed arms after the start. <code>update_geo_study</code> and <code>reconcile_settings</code> record them, and the analysis leaves them out.</td></tr>
+  <tr><td>study_id</td><td>The study's ID from the Study Declaration API, once submitted. With <code>connection=</code>, the analysis reads the study's record by it first.</td></tr>
+  <tr><td>canceled_time</td><td>When <code>stop_geo_study</code> stopped the study. The analysis doesn't read a stopped study, and refuses one stopped before its start.</td></tr>
+  <tr><td>timezone</td><td>IANA name of the timezone whose days the study runs on, which the analysis uses to turn the times into days. By default the one <code>start_time</code> carries, such as <code>ZoneInfo("America/New_York")</code>; None for a fixed offset, <code>datetime.timezone.utc</code> or times read from the stored study. Set it with <code>dataclasses.replace(settings, timezone=...)</code>.</td></tr>
+  <tr><td>package_versions, schema_version</td><td>The versions that wrote the record, and its format; only the current format is read.</td></tr>
+</table>
+<table class="params">
+  <tr><th>Method</th><th>Description</th></tr>
+  <tr><td>from_design</td><td><code>SavedSettings.from_design(design, *, start_time, end_time)</code>: from a <code>GeoDesignResult</code> with status <code>"assigned"</code> and string geo IDs. Saves its holdout and exposed arm, intervention and specification. A holdout of more than 5,000 geos, the Study Declaration API's limit on one study as of December 2026, warns, saying why under <code>LAUNCH</code>; <code>validate=True</code> checks the current limit.</td></tr>
+  <tr><td>from_holdout</td><td><code>SavedSettings.from_holdout(*, holdout_geos, start_time, end_time, intervention, exposed_geos=None)</code>: for a study planned without a {{project}} design, including one run outside Meta. Saves no estimator, so the analysis chooses one by rolling-origin cross-validation, with a 95% two-sided interval. Warns for a holdout of more than 5,000 geos, as <code>from_design</code> does.</td></tr>
+  <tr><td>from_study</td><td><code>SavedSettings.from_study(study, *, intervention, exposed_geos=None)</code>: for a study already declared, given the <code>GeoStudy</code> from <code>read_geo_study</code>. Saves its holdout, dates and ID, with the <code>from_holdout</code> defaults. Pass the intervention, since the Study Declaration API doesn't store it. Warns when the study was updated after its start.</td></tr>
+  <tr><td>to_declaration</td><td><code>to_declaration(*, name, cell_name, adaccounts=(), campaigns=(), adsets=(), description=None)</code>: the <a href="declaration-api.html#declaration"><code>StudyDeclaration</code></a> to submit. <code>exclusion_geo</code> is the holdout under either intervention.</td></tr>
+  <tr><td>save, load</td><td><code>save(path)</code> and <code>SavedSettings.load(path)</code> write and read the settings as a UTF-8 JSON file. A failed write leaves the old file in place.</td></tr>
+  <tr><td>to_json, from_json</td><td><code>to_dict()</code>, <code>to_json()</code>, <code>SavedSettings.from_dict(record)</code> and <code>SavedSettings.from_json(text)</code>: the whole record, versions included, with times as Unix seconds.</td></tr>
+  <tr><td>summary</td><td>Plain text, also the repr; see <a href="api-reference.html#summaries">Summaries</a>.</td></tr>
+</table>
+<p>The holdout geos and dates are facts: correct them with <code>dataclasses.replace</code> to match the stored study, or let <code>reconcile_settings</code> do it. The specification is frozen before the study starts. <code>from_design</code>, <code>from_holdout</code> and <code>from_study</code> warn when the geos mix known levels, since the analysis will then need <code>allow_mixed_levels=True</code>.</p>
+</div></div>
+
+<p>The examples on this page share these settings, for a two-geo GO_DARK study planned without a design. The <a href="declaration-api.html">Study Declaration API</a> page shows how to declare such settings on Meta.</p>
+<pre><code class="language-python">from datetime import datetime
+from zoneinfo import ZoneInfo
+
+from {{package}} import ALL_OTHER_GEOS, Columns, Intervention, SavedSettings, analyze_geo_study
+
+PACIFIC = ZoneInfo("America/Los_Angeles")
+START = datetime(2030, 12, 16, tzinfo=PACIFIC)  # midnight Pacific
+END = datetime(2030, 12, 30, tzinfo=PACIFIC)  # midnight Pacific, exclusive
+COLUMNS = Columns(outcome_var="conversions", geo_var="geo", date_var="date")
+
+settings = SavedSettings.from_holdout(
+    holdout_geos=["com-2001", "com-2002"],
+    start_time=START,
+    end_time=END,
+    intervention=Intervention.GO_DARK,
+)
+settings</code></pre>
+<p>The last line of its summary reads <code>not submitted</code> for the study ID.</p>
+
+<h2>Analysis</h2>
+<div class="api"><div class="sig">{{package}}.<span class="name">analyze_geo_study</span>(panel, settings, *, exposed, outcome_var, geo_var, date_var, estimator=None, selection=None, inference=None, confidence_level=None, ci_tails=None, aggregation_method=None, treatment_ds=None, post_end_ds=None, timezone=None, zero_fill=False, levels=KNOWN_GEO_LEVELS, allow_mixed_levels=False, verbose=False, connection=None)</div><div class="body">
+<p>Analyzes a study on your geo-by-day panel and returns a <code>GeoAnalysis</code>. With <code>connection</code>, a <a href="declaration-api.html#submit-read-update-stop"><code>Connection</code></a>, settings that hold a <code>study_id</code> are first checked against the stored study. The study is read and the settings reconciled, each difference warning. Without it they are analyzed as saved, with a warning and a <code>Meta's record</code> row under the summary's <code>Fit</code> row saying they weren't checked. Unsubmitted settings and stopped studies aren't read. The saved specification's estimator, inference, confidence level, sides and aggregation are used unless you pass your own; a different value warns, and <code>selection</code> chooses the estimator by cross-validation. With neither <code>estimator</code> nor <code>selection</code>, an estimator the design defaulted, or none saved, is chosen by rolling-origin cross-validation, with a note in <code>validity_warnings</code> instead of a warning; if cross-validation selects none, it fits the saved estimator, or ASC for one treated geo and <code>GSDID_noTW</code> for more. SC or ASC with several treated geos gets mean aggregation unless the specification or the call sets one. See <a href="analyze-results.html">Analyze results</a>.</p>
+<table class="params">
+  <tr><th>Argument</th><th>Default</th><th>Meaning</th></tr>
+  <tr><td>panel</td><td>Required</td><td>One row per geo and day, covering exactly the holdout and exposed geos through the analysis end. Later rows are dropped. With a saved exposed arm and <code>ALL_OTHER_GEOS</code>, other panel geos are dropped with a warning instead.</td></tr>
+  <tr><td>settings</td><td>Required</td><td>Saved holdout geos, dates, intervention and frozen analysis specification.</td></tr>
+  <tr><td>exposed</td><td>Required</td><td>Exposed geo IDs, or <code>ALL_OTHER_GEOS</code>: the saved exposed arm when the settings have one (from <code>from_design</code>, or <code>from_holdout</code> or <code>from_study</code> with <code>exposed_geos</code>), otherwise every panel geo outside the holdout. An explicit list must match a saved arm. The settings' <code>switched_geos</code> are left out of both arms.</td></tr>
+  <tr><td>outcome_var</td><td>Required</td><td>Numeric outcome column.</td></tr>
+  <tr><td>geo_var</td><td>Required</td><td>Geo ID column.</td></tr>
+  <tr><td>date_var</td><td>Required</td><td>Daily calendar-date column.</td></tr>
+  <tr><td>estimator</td><td>None</td><td>An estimator to fit instead: <code>"SC"</code>, <code>"ASC"</code>, <code>"SDID"</code>, <code>"GSDID"</code> or a variant. Changing the estimator updates defaults and keeps explicit inference and aggregation choices.</td></tr>
+  <tr><td>selection</td><td>None</td><td><code>"rolling_origin"</code> or <code>"full_fission"</code>: choose the estimator by cross-validation on the pre-period and fit the selected estimator (see <a href="analyze-results.html#model-selection">Model selection</a>). Not with <code>estimator</code> or <code>aggregation_method</code>. None uses <code>"rolling_origin"</code> when the design defaulted the estimator or saved none, unless <code>estimator</code> is passed.</td></tr>
+  <tr><td>inference</td><td>None</td><td>Inference specs from <code>{{package}}.scmtools</code>, e.g. <code>[Placebo(ci_method="clt")]</code>; <code>[]</code> disables inference.</td></tr>
+  <tr><td>confidence_level</td><td>None</td><td>Confidence level of the interval.</td></tr>
+  <tr><td>ci_tails</td><td>None</td><td><code>"two"</code>, or the finite bound of a one-sided interval (<code>"lower"</code> tests a positive effect).</td></tr>
+  <tr><td>aggregation_method</td><td>None</td><td><code>"mean"</code> or <code>"sum"</code> to combine several treated geos into one series.</td></tr>
+  <tr><td>treatment_ds</td><td>None</td><td>First treated day; by default the date of <code>start_time</code> in <code>timezone</code>.</td></tr>
+  <tr><td>post_end_ds</td><td>None</td><td>Last post-period day, inclusive; by default the panel's last day, capped at the declared end day. That is the date of <code>end_time</code>, or the day before when <code>end_time</code> is at midnight. A panel that stops earlier is analyzed through its last day, with a warning and <code>panel_complete=False</code>.</td></tr>
+  <tr><td>timezone</td><td>None</td><td>IANA timezone that turns the saved times into days, for a panel whose days are in another timezone than the study's; by default the settings' <code>timezone</code>, else <code>DEFAULT_TIMEZONE</code>. When you don't pass it, a first treated day from a <code>start_time</code> that isn't midnight there warns.</td></tr>
+  <tr><td>zero_fill</td><td>False</td><td>Missing geo-days raise unless True, which fills a zero outcome and reports the count. A day missing for every geo raises either way.</td></tr>
+  <tr><td>levels</td><td><code>KNOWN_GEO_LEVELS</code></td><td>Known geo levels for the mixed-level check: Comscore markets, US states and US ZIP codes.</td></tr>
+  <tr><td>allow_mixed_levels</td><td>False</td><td>Geos that mix known levels raise unless True, which warns instead. We strongly recommend one level per study, since areas at different levels can overlap.</td></tr>
+  <tr><td>verbose</td><td>False</td><td>True prints the engine's fit report: progress, sample sizes, weight and effect tables, and the runtime. The default leaves it out without changing the result, apart from a notice when an inference engine is dropped. Warnings still warn, and the engine's validity warnings reach <code>validity_warnings</code>.</td></tr>
+  <tr><td>connection</td><td>None</td><td>A <code>Connection</code> to read the study with, so settings that hold a <code>study_id</code> are checked against the stored study before fitting.</td></tr>
+</table>
+<p><strong>Raises</strong> <code>StudyDeclarationAPIError</code> if reading the study with <code>connection</code> fails. <code>ValueError</code> if the study was stopped at or before its start, the arms are empty or overlap, leaving out switched geos empties an arm, the geos mix known levels without <code>allow_mixed_levels</code>, the exposed arm differs from a saved one, a date isn't a calendar day, <code>selection</code> is unknown or is passed with <code>estimator</code> or <code>aggregation_method</code>, <code>estimator</code> isn't an estimator name, or the panel fails a check. <code>TypeError</code> if <code>exposed</code> is a bare string or a column has the wrong type. <code>zoneinfo.ZoneInfoNotFoundError</code> for an unknown timezone when a day is derived from it. A fit that fails numerically returns status <code>"fit_failed"</code>; any other exception from the fit propagates.</p>
+</div></div>
+
+<p>For the settings above, on the simulated panel with the holdout's conversions 10% lower from Dec 16:</p>
+<pre><code class="language-python">from {{package}}.datasets import simulate_lift, simulated_example_panel
+
+panel = simulated_example_panel()
+observed = simulate_lift(panel, settings.holdout_geos, "2030-12-16", lift=-0.10)
+analysis = analyze_geo_study(observed, settings, exposed=ALL_OTHER_GEOS, **COLUMNS)
+analysis</code></pre>
+<p>The settings save no exposed arm, so <code>ALL_OTHER_GEOS</code> uses the other 23 panel geos, and since they save no estimator, rolling-origin cross-validation chooses one. The summary shows the fit <code>succeeded</code>, the estimator <code>GSDID_noTW, chosen by rolling_origin cross-validation</code>, the study days Dec 16 to 29, 2030, and a negative effect, since the holdout went dark.</p>
+
+<div class="api"><div class="sig">{{package}}.<span class="name">GeoAnalysis</span></div><div class="body">
+<table class="params">
+  <tr><th>Field</th><th>Meaning</th></tr>
+  <tr><td>status, reason</td><td>Whether the fit and headline inference succeeded, and why not when they didn't; see <a href="api-reference.html#status-values">Status values</a>.</td></tr>
+  <tr><td>result</td><td>The <a href="api-reference.html#fitresult">FitResult</a>, or None when the point fit failed.</td></tr>
+  <tr><td>holdout_geos, exposed_geos, treated_geos, donor_geos</td><td>The resolved arms used in the fit, sorted, without switched geos.</td></tr>
+  <tr><td>treatment_ds, post_end_ds, panel_complete</td><td>The analysis window, and whether the panel reached the declared end day.</td></tr>
+  <tr><td>estimator, estimator_source, aggregation_method</td><td>The estimator used; <code>"saved"</code> from the specification, <code>"default"</code> from the treated-geo count when none is saved and cross-validation chose none, <code>"override"</code> from a call's <code>estimator</code> other than the saved one, or <code>"selected"</code> by cross-validation; and how the treated geos were combined, if at all.</td></tr>
+  <tr><td>selection</td><td>When cross-validation ran, a <code>SelectionRecord</code>, a typed dict: <code>objective</code>, the selected <code>estimator</code> (<code>None</code> when none was selected, with <code>error</code>), and each candidate's <code>model</code>, held-out mean squared <code>score</code> (<code>None</code> when it failed) and <code>error</code>.</td></tr>
+  <tr><td>validity_warnings</td><td>The text of each validity warning, once each: settings that differ from the stored study or weren't checked against it, the panel ended early, panel geos dropped outside the saved arms, switched geos left out, mixed geo levels, a passed or selected value that departs from the saved specification, a selection's warnings, a note on what cross-validation chose by default, and each of's own validity warnings the fit raised, such as a dropped inference engine or donors far from the treated level. Other warnings from the fit are re-emitted but not kept here.</td></tr>
+  <tr><td>meta_record</td><td>For settings with a study ID, how they were checked against the stored study: <code>"matched"</code> or <code>"followed"</code> after a read with <code>connection</code>, <code>"not_checked"</code> without one, or <code>"stopped"</code>; <code>None</code> without a study ID. The summary shows it in a <code>Meta's record</code> row under the <code>Fit</code> row.</td></tr>
+  <tr><td>settings, intervention</td><td>The settings analyzed, with the exposed arm recorded in <code>exposed_geos</code>; and the intervention.</td></tr>
+  <tr><td>geo_levels, timezone, zero_filled_cells</td><td>The names of the known geo levels among the analyzed geos; the timezone that turned the saved times into days (None when you passed both days); and the geo-days <code>zero_fill</code> filled.</td></tr>
+  <tr><td>summary()</td><td>The plain-text overview in <a href="api-reference.html#summaries">Summaries</a>; also the repr.</td></tr>
+  <tr><td>plot(**kwargs)</td><td>Draws the fit in the {{project}} style, or the engine's classic plots with <code>style="classic"</code>. Other keywords, such as <code>show_figures</code>, <code>save_figures</code>, <code>file_path</code>, <code>outcome_label</code> and <code>labels</code>, which overrides the plots' wording, pass to the engine's plot. Raises <code>ValueError</code> when there is no fit.</td></tr>
+  <tr><td>to_dict(), to_json()</td><td>The full record as plain JSON values: the arms and window, the estimator route, the settings, the FitResult, and under <code>unavailable</code> the reason for each null headline value.</td></tr>
+</table>
+</div></div>
+
+<div class="api"><div class="sig">{{package}}.<span class="name">ALL_OTHER_GEOS</span></div><div class="body">
+<p>The <code>exposed</code> value meaning the settings' saved exposed arm, or every panel geo outside the holdout when none is saved.</p>
+</div></div>
+
+<div class="api"><div class="sig">{{package}}.<span class="name">DEFAULT_TIMEZONE</span></div><div class="body">
+<p><code>"America/Los_Angeles"</code>: the timezone <code>analyze_geo_study</code> uses to turn saved times into panel days when the settings hold none and you pass none.</p>
+</div></div>
+
+<h2>FitResult</h2>
+<p><code>GeoAnalysis.result</code> is the engine's <code>FitResult</code>, a snapshot of the fit. The same class comes back from <code>model.result()</code> in <code>{{package}}.scmtools</code>.</p>
+<table>
+  <tr><th>Output</th><th>Accessor</th><th>Meaning</th></tr>
+  <tr><td>Level effect</td><td><code>att</code></td><td>Average per-period effect, in outcome units. Still returned if every inference engine fails.</td></tr>
+  <tr><td>Relative effect</td><td><code>relative_att</code></td><td>A fraction of the counterfactual, shown as a percentage. Undefined when the fitted post-period counterfactual mean isn't positive.</td></tr>
+  <tr><td>Intervals</td><td><code>ci</code>, <code>relative_ci</code>, <code>lower_ci</code>, <code>upper_ci</code>, <code>relative_lower_ci</code>, <code>relative_upper_ci</code>, <code>confidence_level</code>, <code>ci_tails</code></td><td><code>(lower, upper)</code> intervals and their bounds. The open side of a one-sided interval is <code>&plusmn;inf</code>. A missing bound is NaN, and null in JSON; <code>GeoAnalysis.to_json()</code> gives the reason.</td></tr>
+  <tr><td>Uncertainty</td><td><code>p_value</code>, <code>se</code>, <code>relative_se</code>, <code>degrees_of_freedom</code>, <code>is_significant</code></td><td><code>is_significant</code> is True when the interval excludes zero. With no interval the p-value decides, and it is None when the average effect wasn't tested.</td></tr>
+  <tr><td>Inference provenance</td><td><code>inference_result</code>, <code>method</code>, <code>ci_method</code>, <code>inference_table</code>, <code>inference_failures</code></td><td>The headline inference method and its metadata; one row per requested engine with its status and reason; and why each failed engine failed.</td></tr>
+  <tr><td>Diagnostics</td><td><code>backdating</code>, <code>placebo_summary</code>, <code>loo_effects</code></td><td>Backdating is on by default: the last 30% of the pre-period is held out as a pseudo post-period. Placebo sensitivity runs for SC and ASC, and for SDID and GSDID with one treated geo. Leave-one-out effects appear only when <code>Jackknife</code> inference is requested; no default includes it.</td></tr>
+  <tr><td>Tables</td><td><code>effects</code>, <code>cis</code>, <code>comparison</code>, <code>weights</code>, <code>effect_path</code>, <code>to_frame()</code></td><td>Effect and interval tables; every inference engine side by side; unit and time weights; observed, counterfactual and gap by date; and a wide export table.</td></tr>
+  <tr><td>Audit</td><td><code>n_treated_units</code>, <code>n_donors</code>, <code>aggregation_method</code>, <code>n_treated_before_aggregation</code>, <code>provenance</code></td><td>Unit counts; how the treated units were combined, if at all, and how many there were before; and how the result was produced: versions, solver, inference specs and seeds.</td></tr>
+  <tr><td>Output</td><td><code>summary()</code>, <code>to_dict()</code>, <code>to_json()</code></td><td>A headline, plus a second line when several treated units were combined into one, also the repr; and plain JSON values, with null for unavailable and <code>"Infinity"</code> for unbounded.</td></tr>
+</table>
+<div class="callout warning">
+  <p><code>is_significant=False</code> doesn't mean there was no effect, and <code>None</code> means the average effect wasn't tested. Check <code>ci</code> and <code>inference_result</code>, and report the interval.</p>
+</div>
+
+<h2>Status values</h2>
+<table>
+  <tr><th>Field</th><th>Values</th><th>Meaning</th></tr>
+  <tr><td><code>GeoDesignResult.assignment_status</code></td><td><code>assigned</code>, <code>insufficient_history</code>, <code>infeasible</code>, <code>search_failed</code></td><td>Whether the design produced an assignment.</td></tr>
+  <tr><td><code>detectability.status</code></td><td><code>estimated</code>, <code>unreachable</code>, <code>not_evaluated</code>, <code>inference_disabled</code>, <code>fit_failed</code>, <code>no_standard_error</code>, <code>inference_unavailable</code></td><td>Whether MDE and power are available. <code>unreachable</code>: power never reaches <code>target_power</code>, so there is no MDE; the power curve and the peak power remain.</td></tr>
+  <tr><td><code>GeoAnalysis.status</code></td><td><code>succeeded</code>, <code>fit_failed</code>, <code>inference_unavailable</code>, <code>inference_disabled</code></td><td>Whether the point fit and headline interval are available. <code>fit_failed</code>: the fit failed numerically, such as a solver that didn't converge, and <code>result</code> is None. <code>inference_unavailable</code>: no engine ran, or the headline engine produced no interval; the point estimate stays, and <code>reason</code> says why. <code>inference_disabled</code>: the saved specification or the call sets <code>inference=[]</code>.</td></tr>
+  <tr><td>Input errors</td><td><code>ValueError</code> or <code>TypeError</code> (<code>ZoneInfoNotFoundError</code> for an unknown timezone)</td><td>Invalid input raises; it is not a returned status.</td></tr>
+</table>
+
+<h2>Summaries</h2>
+<p>Each of these objects' <code>summary()</code> returns aligned plain-text lines. It is also the object's repr, so the object as a notebook cell's last line shows it. A geo list gives the count and at most 30 geos, then how many more. <code>SavedSettings</code> shows times in UTC with the end exclusive; <code>GeoAnalysis</code> shows the study days as dates in the analysis timezone, last day included. An unavailable value shows its reason.</p>
+<table>
+  <tr><th>Object</th><th>Returned by</th><th>summary() shows</th></tr>
+  <tr><td><code>GeoDesignResult</code></td><td><code>design_geo_study</code></td><td>The holdout search's outcome in words (<code>succeeded</code>, <code>too little history</code>, <code>no feasible holdout</code> or <code>search failed</code>) with its detail, intervention, the treated geos (holdout under GO_DARK, exposed under LAUNCH) and the donor geos, holdout share of training volume, estimator (a defaulted one marked <code>the default</code>, with a line saying analysis chooses by rolling-origin cross-validation), the training fit, the effect on the assumed-null test days, the top donor weights, the MDE per geo per day and relative with its interval and the windows it used, and a Power row with the power at each requested effect. The power analysis row starts with its outcome in words (<code>succeeded</code>, <code>MDE out of reach</code>, <code>not run</code> and so on); an MDE out of reach shows the peak power instead. Under each outcome a row lists every outcome it can take.</td></tr>
+  <tr><td><code>SavedSettings</code></td><td><code>from_design</code>, <code>from_holdout</code>, <code>from_study</code>, <code>load</code>, <code>submit_geo_study</code>, <code>update_geo_study</code>, <code>stop_geo_study</code>, <code>reconcile_settings</code></td><td>The intervention, holdout and exposed geos (or that no exposed arm is saved), start and end, estimator (<code>not saved</code> or <code>the default</code>, with a note that analysis chooses by rolling-origin cross-validation), aggregation when saved, confidence level and sides with the saved inference engines, switched geos when there are any, the study ID or <code>not submitted</code>, and the stop time when <code>stop_geo_study</code> recorded one. Format and package versions stay in <code>to_json()</code>.</td></tr>
+  <tr><td><code>GeoAnalysis</code></td><td><code>analyze_geo_study</code></td><td>The fit's outcome in words (<code>succeeded</code>, <code>fit failed</code>, <code>no interval</code> or <code>inference turned off</code>) with its detail and a row listing every outcome, for settings with a study ID a <code>Meta's record</code> row saying whether they were checked against the stored study, the estimator and where it came from (the saved settings, GeoLift's default, this call or cross-validation), each candidate's held-out score when cross-validation ran, the treated and donor geos, the study days, the effect in outcome units per day, its interval and engine and whether it is significant at the interval's level, the relative effect with its interval, how the treated geos were aggregated when they were (such as <code>2 holdout geos averaged into one (mean)</code>), and the number of validity warnings.</td></tr>
+  <tr><td><code>FitResult</code></td><td><code>GeoAnalysis.result</code>, <code>model.result()</code></td><td>The effect, its interval, the headline inference method, and <code>significant</code> when the interval excludes zero or <code>not significant</code> when it doesn't; then, when several treated units were combined into one, a second line such as <code>2 treated units averaged into one (mean)</code>.</td></tr>
+</table>
+
+<h2>Panel helpers</h2>
+<p>These check a geo-by-day panel against a study. <code>analyze_geo_study</code> uses them, and <code>geo_study_config</code> is the entry point to <code>{{package}}.scmtools</code> from a geo panel. The analysis accepts any string geo IDs; the geo code formats and levels that its <code>levels</code> argument uses are on the <a href="declaration-api.html#geo-code-helpers">Study Declaration API</a> page.</p>
+<div class="api"><div class="sig">{{package}}.<span class="name">treated_and_donor_geos</span>(intervention, *, holdout, exposed)</div><div class="body">
+<p>Returns the sorted treated and donor geos of a study. Under GO_DARK the holdout geos are treated; under LAUNCH the exposed geos are. The exposed geos are never inferred from the holdout: pass them. Raises <code>ValueError</code> if an arm is empty or repeats a geo, or the arms overlap.</p>
+</div></div>
+
+<div class="api"><div class="sig">{{package}}.<span class="name">geo_study_config</span>(panel, *, outcome_var, geo_var, date_var, treated_geos, donor_geos, treatment_ds, first_date=None, last_date=None, zero_fill=False, aggregation_method=None, covariates=(), levels=KNOWN_GEO_LEVELS, allow_mixed_levels=False)</div><div class="body">
+<p>Checks a geo-by-day panel against a study and builds the engine's <code>StudyConfig</code>, with a 0/1 treatment column named <code>"__geolift_treated__"</code>. The panel's geos must be exactly the treated and donor geos, on an unbroken daily calendar. Geos that mix known levels raise unless <code>allow_mixed_levels=True</code>, which warns. A missing geo-day raises unless <code>zero_fill=True</code>; covariates are never filled. <code>analyze_geo_study</code> uses it, and it is the entry point to <code>{{package}}.scmtools</code> from a geo panel (see below).</p>
+</div></div>
+
+<div class="api"><div class="sig">{{package}}.<span class="name">check_daily_calendar</span>(days, *, first_date=None, last_date=None)</div><div class="body">
+<p>Raises <code>ValueError</code> unless the <code>DatetimeIndex</code> <code>days</code> covers every calendar day from its first to its last, and starts and ends on <code>first_date</code> and <code>last_date</code> when they are given.</p>
+</div></div>
+
+<h2>Datasets</h2>
+<p><code>{{package}}.datasets</code> holds simulated data for documentation, demos and tests. It isn't real outcome data.</p>
+<div class="api"><div class="sig">{{package}}.datasets.<span class="name">simulated_example_panel</span>(seed=0)</div><div class="body">
+<p>A daily panel of 25 geos with Comscore-style codes, <code>com-2001</code> to <code>com-2025</code>, from Jul 3 to Dec 29, 2030: 4,500 rows with columns <code>geo</code> (strings), <code>date</code> and <code>conversions</code> (float counts). The draws are log-normal geo sizes, a shared persistent factor that each geo loads on differently, and Poisson counts. Design on history through Nov 16, 2030 and run the study from Dec 16 to 29, 2030. Seed 0 is the documented example.</p>
+</div></div>
+<div class="api"><div class="sig">{{package}}.datasets.<span class="name">simulate_lift</span>(panel, holdout_geos, start, lift=-0.10, *, geo_var="geo", date_var="date", outcome_var="conversions")</div><div class="body">
+<p>Returns a copy of <code>panel</code> whose holdout geos' outcomes are multiplied by <code>1 + lift</code> from <code>start</code> on; <code>panel</code> is unchanged. The default, -0.10, is 10% fewer conversions, as a GO_DARK holdout loses when ads are effective.</p>
+</div></div>
+
+<h2>Advanced: fit models directly</h2>
+<p>Fit a model directly only for what the geo workflow doesn't expose: covariates, non-daily panels, staggered treatment, DID or Mean2, or direct control of the model classes. Build a <code>StudyConfig</code> with a 0/1 treatment column, constant within each unit, or let <code>geo_study_config</code> build one from a geo panel. It runs the geo checks, but you must map study times to days. Then <code>model.fit(study=study).result()</code> returns a <code>FitResult</code>. Import the classes from <code>{{package}}.scmtools</code>. Its public names are those in its <code>__all__</code> and in each subpackage's <code>__all__</code>; underscored names and modules are private and can change in any release. For the simulated study above:</p>
+<pre><code class="language-python">from {{package}} import geo_study_config, treated_and_donor_geos
+from {{package}}.scmtools import GSDIDModel
+
+exposed = sorted(set(observed["geo"]) - set(settings.holdout_geos))
+treated, donors = treated_and_donor_geos(
+    Intervention.GO_DARK, holdout=settings.holdout_geos, exposed=exposed
+)
+study = geo_study_config(
+    observed, **COLUMNS, treated_geos=treated, donor_geos=donors, treatment_ds="2030-12-16"
+)
+GSDIDModel(use_time_weights=False, verbose=False).fit(study=study).result()</code></pre>
+<p>This reproduces the analysis above. Its summary has the same effect and interval as the analysis's Effect row, with the inference method abbreviated (<code>bootstrap/clt</code>).</p>
+<table>
+  <tr><th>Name</th><th>Description</th></tr>
+  <tr><td><code>StudyConfig(*, panel, outcome_var, unit_id_var, date_var, treatment_var, treatment_ds, covariates=(), zero_fill=False, aggregation_method=None)</code></td><td>A study in which every treated unit starts on one date. It validates the panel; with <code>aggregation_method</code> and several treated units, it combines them into one series.</td></tr>
+  <tr><td><code>SCModel</code>, <code>ASCModel</code>, <code>SDIDModel</code>, <code>GSDIDModel</code></td><td>Synthetic control, augmented synthetic control, synthetic DiD and generalized synthetic DiD: <code>model.fit(study=...)</code>, then <code>model.result()</code> for a <code>FitResult</code> and <code>model.plot()</code> for the charts. See <a href="models.html">Models</a>.</td></tr>
+  <tr><td><code>RegularizedSCModel</code>, <code>DIDModel</code>, <code>Mean2Model</code></td><td>Penalized synthetic control, two-way fixed-effects DiD, and the Mean 2.0 covariate-adjusted estimator.</td></tr>
+  <tr><td><code>Placebo</code>, <code>Bootstrap</code>, <code>Jackknife</code>, <code>Permutation</code>, <code>Conformal</code></td><td>Inference specs, passed as <code>inference=[...]</code> to an SC- or SDID-family model or to <code>GeoDesignConfig</code>. Specs that aren't valid for the panel are dropped with a warning, and the estimator's default engine moves to the front when it is listed. The first engine that then succeeds supplies the headline interval; a failed engine is dropped with a warning, and <code>inference_table</code> shows each engine's status. For example <code>Bootstrap(ci_method="clt", iterations=100, seed=0)</code> and <code>Placebo(ci_method=None, seed=0)</code>. See <a href="variance.html">Variance calculations</a>.</td></tr>
+  <tr><td><code>FitResult</code>, <code>InferenceResult</code></td><td>The fit snapshot (see <a href="api-reference.html#fitresult">FitResult</a>), and one inference engine's interval.</td></tr>
+  <tr><td><code>design_study</code>, <code>DesignConfig</code>, <code>DesignResult</code>, <code>Detectability</code>, <code>HistoricalWindow</code>, <code>ExcludedUnit</code></td><td>The unit-level design that <code>design_geo_study</code> wraps.</td></tr>
+  <tr><td><code>design_candidates</code>, <code>evaluate_design_candidate</code>, <code>DesignCandidate</code>, <code>DesignCandidatesResult</code>, <code>CandidateMethod</code>, <code>CandidateSource</code></td><td>The unit-level candidate designs that <code>design_geo_candidates</code> and <code>evaluate_geo_design_candidate</code> wrap.</td></tr>
+  <tr><td><code>model_from_specification(specification)</code></td><td>The unfitted model a saved specification names, such as <code>GeoDesignResult.specification</code>.</td></tr>
+  <tr><td><code>analyze_power(study, *, model_factory)</code>, <code>PowerAnalysis</code>, <code>mde_from_se</code></td><td>Engine-level power and MDE for a candidate study over history. <code>model_factory</code> returns a fresh SC- or SDID-family model. Power counts only rejections in the effect's direction: a two-sided test that rejects with the wrong sign doesn't count.</td></tr>
+  <tr><td><code>ModelConfig</code>, <code>PlotConfig</code>, <code>AggregationMethod</code></td><td>Arguments shared by every model and every <code>plot()</code>, and the <code>"mean"</code> / <code>"sum"</code> enum.</td></tr>
+  <tr><td><code>StaggeredStudyConfig</code>, <code>StaggeredCellConfig</code>, <code>StaggeredCells</code>, <code>StaggeredDIDModel</code>, <code>StaggeredSDIDModel</code>, <code>StaggeredGSDIDModel</code> (its cells are <code>GSDIDModel</code> fits), <code>StaggeredBootstrap</code>, <code>StaggeredPlacebo</code></td><td>Staggered treatment, with a treatment date per unit. The three staggered models are experimental: they can change in any release and aren't validated for production inference.</td></tr>
+  <tr><td><code>NumericalError</code>, <code>InferenceWarning</code></td><td>A solver failed numerically (also a <code>RuntimeError</code> and a <code>ValueError</code>); an inference engine was dropped, fell back or failed. The engine's warnings are <code>RuntimeWarning</code> subclasses.</td></tr>
+  <tr><td><code>{{package}}.scmtools.datasets.load_abadie_et_al_2010()</code></td><td>State cigarette sales, 1970 to 2000, from Abadie, Diamond and Hainmueller (2010), used in the engine's examples.</td></tr>
+</table>
+<p>Common arguments of the SC and SDID families: <code>confidence_level</code> (0.95), <code>ci_tails</code> (<code>"two"</code>), <code>inference</code> (None: the estimator's default), <code>do_backdating</code> (True), <code>backdating_test_split</code> (0.3) and <code>verbose</code> (True). With <code>verbose=True</code> a model reports its fit on stdout through the <code>{{package}}.scmtools.report</code> logger; raise that logger's level to silence it.</p>

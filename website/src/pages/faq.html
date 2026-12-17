@@ -1,0 +1,153 @@
+<!-- title: FAQs -->
+<!-- description: Short answers to common questions about {{project}}: getting started, studies on Meta, design and analysis, models and benchmarks, and GeoLift-Legacy. -->
+
+<p>Each answer is short and links to the page that covers the topic in full. For error messages and warnings, see <a href="troubleshooting.html">Troubleshooting</a>.</p>
+<ul>
+  <li><a href="#getting-started">Getting started</a>: access, data, regions and support.</li>
+  <li><a href="#studies-on-meta">Studies on Meta</a>: what a study can cover, running it concurrently with other studies, changing it, checking it and confirming the holdout.</li>
+  <li><a href="#design-and-analysis">Design and analysis</a>: choosing a holdout, history, the sign of the effect, significance and budget.</li>
+  <li><a href="#models-and-benchmarks">Models and benchmarks</a>: estimators, intervals and how they were tested.</li>
+  <li><a href="#geolift-legacy">GeoLift-Legacy</a>: how the original R package relates to {{project}}.</li>
+</ul>
+
+<h2>Getting started</h2>
+
+<h3>Is {{project}} open source?</h3>
+<p>Yes. {{package}} is released under the MIT license, and its source is on <a href="{{repo_url}}">GitHub</a>. Install it with <code>pip install {{pip_name}}</code>; see <a href="install.html">Install</a>.</p>
+
+<h3>Where do I get support?</h3>
+<p>Open an issue on <a href="{{repo_url}}/issues">GitHub</a> or ask in the public <a href="https://www.facebook.com/groups/fbgeolift">{{project}} Facebook group</a>. We monitor the group but may not reply in real time. For a failed Study Declaration API call, include the error's <code>code</code>, <code>error_subcode</code> and <code>fbtrace_id</code>.</p>
+
+<h3>Do I need Marketing API access?</h3>
+<p>Only to declare, validate, read, update or stop a study on Meta. That needs a token with <code>ads_management</code>, an app with full Marketing API access, and the Admin or Advertiser role on every ad account in the study. No {{project}}-specific app permission is needed. Design and analysis run locally in {{package}} on your data; <code>analyze_geo_study</code> calls the API only to read the study when you pass <code>connection</code>. See <a href="install.html#set-up-marketing-api-access">Set up Marketing API access</a>.</p>
+
+<h3>What data do I need?</h3>
+<p>A panel of your outcome with one row per geo and day, covering days before the study and the study itself. Missing geo-days raise unless you pass <code>zero_fill=True</code>. See <a href="analyze-results.html#1-prepare-the-panel">Prepare the panel</a>.</p>
+
+<h3>Can I use weekly data?</h3>
+<p>Not with <code>design_geo_study</code> or <code>analyze_geo_study</code>: both need a daily panel. The lower-level model classes fit non-daily panels; see the <a href="api-reference.html#advanced-fit-models-directly">design and analysis reference</a>.</p>
+
+<h3>Can I analyze a study that wasn't declared with {{project}}?</h3>
+<p>Yes. Build settings with <code>SavedSettings.from_holdout</code> from the study's holdout geos, dates and intervention, then pass them to <code>analyze_geo_study</code> with your panel. For a study declared through the Study Declaration API, <code>read_geo_study</code> and <code>SavedSettings.from_study</code> build the settings from the stored study. For analysis, geo IDs don't have to be Meta geo codes. See <a href="use-cases.html#analyzing-studies-run-elsewhere">Analyzing studies run elsewhere</a>.</p>
+
+<h3>Does {{project}} work outside the US?</h3>
+<p>The analysis works on a geo-by-day panel from any market. In this release, the Study Declaration API accepts only US holdouts (Comscore markets, states and ZIP codes). See <a href="use-cases.html#supported-in-this-release">Supported in this release</a>.</p>
+
+<h3>Can I declare studies on other ad platforms?</h3>
+<p>No. The Study Declaration API declares studies on Meta only. The analysis works on studies run on any platform.</p>
+
+<h2>Studies on Meta</h2>
+
+<h3>Is a study the same as a test?</h3>
+<p>Yes. Meta's Experiments tool calls a {{project}} study a test. The Study Declaration API and these docs call it a study, and these terms are used interchangeably.</p>
+
+<h3>Is the Study Declaration API different from Conversion Lift's?</h3>
+<p>No. It's the same Ad Study endpoint of the Marketing API, with the study type <code>GEO_LIFT</code>, the holdout geos in the cell's <code>exclusion_geo</code>, no treatment or control percentages, and no objectives. See <a href="declaration-api.html#differences-from-conversion-lift">Differences from Conversion Lift</a>.</p>
+
+<h3>Is there a minimum spend?</h3>
+<p>No. A study has no spend requirement.</p>
+
+<h3>What can a study cover?</h3>
+<p>Each study has exactly one cell, with:</p>
+<ul>
+  <li>At least one ad account, campaign or ad set.</li>
+  <li>Up to 5,000 holdout codes: US Comscore markets, states or ZIP codes.</li>
+  <li>A holdout window of up to 180 days.</li>
+</ul>
+<p>It can't include housing, employment, credit, or financial products and services ads, or Reach and Frequency campaigns. An ad account, campaign or ad set can be named in only one {{project}} study over overlapping dates. See <a href="declaration-api.html#supported-in-this-release">Supported in this release</a>.</p>
+
+<h3>Can advertisers in special ad categories use {{project}}?</h3>
+<p>For their other ads, yes. Housing, employment, credit, and financial products and services ads can't be in a study. A study on an ad account that holds such ads is rejected, so declare it on the campaigns or ad sets that don't.</p>
+<details class="more"><summary>Error code</summary><div class="more-body">Subcode 1840257: the study includes ads in a special ad category. See <a href="troubleshooting.html">Errors and warnings</a>.</div></details>
+
+<h3>Can I run two {{project}} studies at the same time?</h3>
+<p>Yes. Two {{project}} studies can't name the same ad account, campaign or ad set over overlapping dates. They can cover different ads, or the same ads from different levels, such as one on an ad account and one on a campaign in it. An ad in several studies is held out in every study's geos, up to 5,000 distinct codes per ad. Each study's holdout can affect the other's results, so we caution against simultaneous studies without consideration.</p>
+<details class="more"><summary>Error codes</summary><div class="more-body">Subcode 1840001: an ad account, campaign or ad set is already named in another {{project}} study over these dates. Subcode 1840267: one ad would be held out in more than 5,000 distinct codes across overlapping studies. See <a href="troubleshooting.html">Errors and warnings</a>.</div></details>
+
+<h3>Can I run {{project}} and Conversion Lift on the same ads?</h3>
+<p>Yes. A {{project}} study holds out geos and a Conversion Lift study holds out people, so the two can cover the same ads over the same dates, at any level. The different-levels rule above applies only to two {{project}} studies. Each study affects the other's results. No one in the {{project}} holdout geos sees the ads, and Conversion Lift's control group doesn't see them in the exposed geos.</p>
+
+<h3>Can I run a multi-cell study?</h3>
+<p>Not as one study: a study on Meta takes exactly one cell. The analysis handles several cells one at a time. Analyze each cell as its own study, its treated geos against the shared control geos, with the other cells' geos removed from the panel so they don't serve as donors. GeoLift-Legacy's multi-cell analysis also fits one model per cell. See <a href="use-cases.html#supported-in-this-release">Supported in this release</a>.</p>
+
+<h3>Do I need to change my targeting?</h3>
+<p>No additional changes to targeting are required. The holdout is applied at delivery, in addition to the ad set's own excluded locations, and the ad set itself isn't edited. See <a href="declaration-api.html#how-the-holdout-is-applied">How the holdout is applied</a>.</p>
+
+<h3>Can I check a request without creating a study?</h3>
+<p>Yes. Pass <code>validate=True</code> to <code>submit_geo_study</code> or <code>update_geo_study</code>. The request then carries <code>execution_options=["validate_only"]</code>, so the API runs every check a real request runs and saves nothing. Without it, creating a study publishes it, with no draft step. A stop can't be validated. See <a href="declaration-api.html#validate-a-request">Validate a request</a>.</p>
+
+<h3>Can I change or stop a study after it starts?</h3>
+<p>Yes. <code>update_geo_study</code> changes the holdout geos and the end time; the start time can move only before the study starts. A new time must be in the future, and the holdout window can't exceed 180 days. Geos that join or leave the holdout after the start are left out of the analysis. To stop early, call <code>stop_geo_study</code> and save the settings it returns. See <a href="declaration-api.html#update-a-study">Update a study</a> and <a href="declaration-api.html#stop-a-study">Stop a study</a>.</p>
+
+<h3>How do I check a study after creating it?</h3>
+<p>After <code>STUDY SUBMITTED</code>, <code>submit_geo_study</code> prints a link to the study's setup page in Meta's Experiments tool, where the study appears as a lift test. Its four steps show what was saved: the ads in the cell, the holdout locations, the name and schedule, and a summary with the test ID. Check them against the settings you saved. The screenshots show the study from <a href="set-up-a-study.html">Set up a study</a>, with placeholder IDs.</p>
+<div class="ui-shots">
+  <figure><img src="assets/ui/lift-setup-1.png" alt="Lift test setup, step 1, Ad selection: the cell Geo holdout covers one ad account" loading="lazy"><figcaption>1. Ad selection: the cell and the ads it covers.</figcaption></figure>
+  <figure><img src="assets/ui/lift-setup-2.png" alt="Lift test setup, step 2, Locations: seven Comscore markets held out" loading="lazy"><figcaption>2. Locations: the holdout geos.</figcaption></figure>
+  <figure><img src="assets/ui/lift-setup-3.png" alt="Lift test setup, step 3, Details and schedule: the test name and its start and end" loading="lazy"><figcaption>3. Details: the name and schedule.</figcaption></figure>
+  <figure><img src="assets/ui/lift-setup-4.png" alt="Lift test setup, step 4, Test summary: name, test ID, schedule, ads and locations" loading="lazy"><figcaption>4. Summary: everything above, with the test ID.</figcaption></figure>
+</div>
+<p>If you change the study on that page, run <code>reconcile_settings(settings, read_geo_study(...))</code> and save the settings again. The setup page confirms the declaration, not that delivery has changed; see the next question.</p>
+
+<h3>How do I confirm the holdout is live?</h3>
+<p>Reading the study back with <code>read_geo_study</code> confirms that the declaration was saved, not that delivery changed. To confirm the holdout, check that spend and impressions in the held-out geos fall to near zero after <code>start_time</code>, using location breakdowns in your ads reporting. These cover US states and Comscore markets, not ZIP codes. Delivery in the held-out geos typically falls to 2% of its expected level within about 3 hours of <code>start_time</code>, and nearly always within 8, so schedule <code>start_time</code> with a buffer. Delivery there is expected to resume on about the same timescale after a stop or at <code>end_time</code>. See <a href="declaration-api.html#how-the-holdout-is-applied">How the holdout is applied</a>.</p>
+
+<h3>Can I set up a study without Python?</h3>
+<p>Yes. You can call the Study Declaration API directly, with curl or the Business SDK; <a href="declaration-api.html">Study Declaration API</a> shows each call. Analysis with {{project}} models needs Python, however.</p>
+
+<h2>Design and analysis</h2>
+
+<h3>Do I have to design the holdout with {{project}}?</h3>
+<p>No. {{project}} can choose the holdout (Path A), evaluate one you chose (Path B), or take a holdout as planned with no design (Path C). In Paths A and B, the design reports the holdout's MDE and power. See <a href="use-cases.html#how-the-pieces-connect">How the pieces connect</a>.</p>
+
+<h3>Should I use LAUNCH or GO_DARK?</h3>
+<p>Use <code>LAUNCH</code> when a campaign starts in the exposed geos at the study start, and <code>GO_DARK</code> when a running campaign stops in the holdout geos. A study declared on a running campaign is <code>GO_DARK</code>. {{project}} never chooses the intervention for you. See <a href="use-cases.html#launch-or-go-dark">LAUNCH or GO_DARK</a>.</p>
+
+<h3>Why is the effect negative?</h3>
+<p>Under <code>GO_DARK</code>, the treated geos are the holdout, which stops receiving ads, so an effective campaign shows a negative effect: the outcomes lost in the holdout. Effect signs are never flipped. See <a href="end-to-end.html#reading-the-sign">Reading the sign</a>.</p>
+
+<h3>How much history does a design need?</h3>
+<p>The design warns when it has fewer than twice as many training days as test days. The MDE uses up to four windows of test days, each with its training days before it; a shorter history uses the windows that fit and warns. The design also needs at least five geos with training volume. See <a href="set-up-a-study.html#read-the-mde-and-power">Read the MDE and power</a>.</p>
+
+<h3>How do I estimate the budget a test needs?</h3>
+<p>{{project}} reports the MDE, not a budget. Multiply the relative MDE (<code>design.detectability.relative_mde</code>) by the treated geos' expected outcome over the test: that is the smallest incremental outcome the test can detect. Multiply it by your expected cost per incremental outcome for an approximate budget.</p>
+
+<h3>Does is_significant=False mean no effect?</h3>
+<p>No. <code>analysis.result.is_significant</code> is <code>True</code> when the test rejects a zero average effect, normally because the interval excludes zero. <code>False</code> means the data can't rule out no effect, not that the effect is zero. <code>None</code> means the average effect wasn't tested, for example because inference failed. Check <code>analysis.status</code> and <code>analysis.result.ci</code>; see <a href="troubleshooting.html#analysis-statuses">Analysis statuses</a>.</p>
+
+<h3>Why did the analysis drop some of my panel geos?</h3>
+<p>Settings from <code>from_design</code> save the design's exposed arm, so <code>exposed=ALL_OTHER_GEOS</code> analyzes that arm and drops other panel geos, with a warning. To analyze every panel geo, pass <code>dataclasses.replace(settings, exposed_geos=None)</code>. Geos that switched arms after the start are left out too. See <a href="troubleshooting.html#warnings">Warnings</a>.</p>
+
+<h2>Models and benchmarks</h2>
+
+<h3>Which estimators does {{project}} include?</h3>
+<p>Synthetic control (SC), augmented synthetic control (ASC), synthetic difference-in-differences (SDID) and generalized SDID (GSDID). Each has a variant: <code>SC_noInt</code> and <code>ASC_noInt</code> drop the intercept, and SDID-TW and GSDID-TW (<code>SDID</code> and <code>GSDID</code> in code; the base ones are <code>SDID_noTW</code> and <code>GSDID_noTW</code>) add time weights. See <a href="models.html">Models</a>.</p>
+
+<h3>Which estimator should I use?</h3>
+<p>With no estimator set, the design's MDE assumes ASC for one treated geo and <code>GSDID_noTW</code> for two or more, and <code>analyze_geo_study</code> selects the estimator by rolling-origin cross-validated prediction error on the pre-period days. Pass <code>estimator</code> to fit one estimator instead. See <a href="model-selection.html">Model selection</a>.</p>
+
+<h3>How are confidence intervals computed?</h3>
+<p>A default analysis uses a studentized placebo for one treated geo and a cluster bootstrap for two or more. Intervals are 95% and two-sided unless you set <code>confidence_level</code> or <code>ci_tails</code>. See <a href="variance.html">Variance calculations</a>.</p>
+
+<h3>How were the benchmarks run?</h3>
+<p>On three simulation studies: the GeoLift simulation suite, GeoBench by Triple Whale, 1,000 synthetic e-commerce brands, and simulations calibrated to Google GeoX's example data. {{project}}'s estimators and eight open-source tools, including GeoLift-Legacy, are scored on the same panels for point accuracy (RMSE), interval quality (interval score) and false positives (false positive rate). The code for each study is in the repository. See <a href="benchmarks.html">Benchmarks</a> and <a href="metrics.html">Metrics</a>.</p>
+
+<h2>GeoLift-Legacy</h2>
+
+<h3>What is GeoLift-Legacy?</h3>
+<p>An earlier GeoLift R package. It remains available at <a href="https://github.com/facebookincubator/GeoLift-Legacy">facebookincubator/GeoLift-Legacy</a>. {{project}} refers to the Python package, and GeoLift-Legacy is the R package.</p>
+
+<h3>How is {{project}} different from GeoLift-Legacy?</h3>
+<ul>
+  <li>It's a Python package; GeoLift-Legacy is an R package.</li>
+  <li>It declares, reads, updates and stops studies on Meta through the Study Declaration API.</li>
+  <li>Besides SC and ASC, it includes SDID and GSDID.</li>
+  <li>It can choose the estimator by cross-validation at analysis.</li>
+</ul>
+<p><a href="benchmarks.html">Benchmarks</a> scores both on the same simulated panels.</p>
+
+<h3>Does {{project}} cover GeoLift-Legacy's capabilities?</h3>
+<p>Its analysis, holdout selection and power functions, yes. Three are not single calls: multi-cell analysis is one analysis per cell (see <a href="#can-i-run-a-multi-cell-study">Can I run a multi-cell study?</a>), weekly panels need the lower-level model classes, and the investment estimate is arithmetic on the MDE (see <a href="#how-do-i-estimate-the-budget-a-test-needs">How do I estimate the budget a test needs?</a>).</p>
+
+<h3>Do I need to move from GeoLift-Legacy?</h3>
+<p>We recommend use of the new package given stronger performance. However, GeoLift-Legacy remains available. To analyze a past GeoLift-Legacy study with {{project}}, pass its geos, dates and intervention to <code>SavedSettings.from_holdout</code> and use the same panel, naming its columns with <code>outcome_var</code>, <code>geo_var</code> and <code>date_var</code>. See <a href="use-cases.html#analyzing-studies-run-elsewhere">Analyzing studies run elsewhere</a>.</p>

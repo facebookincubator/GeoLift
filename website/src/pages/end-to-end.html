@@ -1,0 +1,435 @@
+<!-- title: Do both, end to end -->
+<!-- description: The walkthrough notebook step by step: declare a GO_DARK study through the Study Declaration API, read it back and update it, optionally design a holdout, then analyze and plot the study with your own outcome data. -->
+
+<p>This page follows the walkthrough notebook that ships with the package, <a href="{{repo_url}}/blob/main/geolift/examples/geolift_walkthrough.ipynb"><code>{{package}}/examples/geolift_walkthrough.ipynb</code></a>, block by block. The notebook takes one simulated <code>GO_DARK</code> study through the workflow: declare it, read it back, update it, see the checks {{project}} runs before any API call, optionally design a holdout, then analyze and plot it. Model fits come last, so the API calls come first.</p>
+<p><code>SavedSettings</code> connects the two halves. It holds the holdout geos, the dates, the intervention and the frozen analysis specification, so the study you declare is the study you analyze.</p>
+<p>With <code>ready_to_submit = False</code> the notebook declares nothing, so the read and update blocks skip; everything else runs as is. Set it to <code>True</code> after adding your IDs and token to <code>SUBMIT</code>.</p>
+
+<div class="flow">
+  <div class="step"><b>1 &middot; Set up</b>Token, IDs, dates and columns, set once.</div>
+  <div class="step"><b>2 &middot; Declare</b>Build the settings and submit them.</div>
+  <div class="step"><b>3 &middot; Check</b>Read the study back; update or stop it.</div>
+  <div class="step"><b>4 &middot; Run</b>Keep the ads and geos fixed; collect outcomes.</div>
+  <div class="step"><b>5 &middot; Analyze</b><code>analyze_geo_study</code> with the saved settings, then plot.</div>
+</div>
+
+<h2>Set up</h2>
+<p>Everything the walkthrough needs is set once:</p>
+<ul>
+  <li><code>CONNECTION</code>, a <code>Connection</code> with the access token and API settings that every call to the Study Declaration API reuses. The API version defaults to v26.0.</li>
+  <li><code>SUBMIT</code>, a <code>SubmitArgs</code> holding every <code>submit_geo_study</code> argument, with the unused ones commented out. With your own IDs and token, <code>validate=True</code> has the API check the request and save nothing; without it, the call declares the study.</li>
+  <li><code>START</code> and <code>END</code>, the study's dates: midnight Pacific on Dec 16 to midnight Pacific on Dec 30, 2030, the end exclusive.</li>
+  <li><code>COLUMNS</code>, a <code>Columns</code> with the panel's outcome, geo and date columns.</li>
+</ul>
+<pre><code class="language-python">from datetime import datetime, timedelta
+from zoneinfo import ZoneInfo
+
+from {{package}} import (
+    ALL_OTHER_GEOS,
+    Columns,
+    Connection,
+    GeoDesignConfig,
+    Intervention,
+    KNOWN_GEO_LEVELS,
+    SavedSettings,
+    SubmitArgs,
+    analyze_geo_study,
+    design_geo_study,
+    read_geo_study,
+    reconcile_settings,
+    submit_geo_study,
+    update_geo_study,
+)
+from {{package}}.datasets import simulate_lift, simulated_example_panel
+
+access_token = "<ACCESS_TOKEN>"
+# Never save a real token in code or a notebook. To enter one without pasting it here, uncomment:
+# from getpass import getpass
+# from IPython.display import clear_output
+# access_token = getpass("Access token: ")
+# clear_output()  # clears the prompt and anything shown after it
+CONNECTION = Connection(
+    access_token=access_token,
+    # api_version="v26.0",
+    # timeout=30.0,
+)
+SUBMIT = SubmitArgs(
+    **CONNECTION,
+    business_id="1234567890123456",  # placeholder: your business ID
+    name="{{project}} walkthrough",
+    cell_name="Geo holdout",
+    adaccounts=["1234567890"],  # placeholder: your ad account IDs
+    # campaigns=["<CAMPAIGN_ID>"],
+    # adsets=["<AD_SET_ID>"],
+    # description="Go-dark holdout of two Comscore markets",
+    # levels=KNOWN_GEO_LEVELS,  # code syntax only; the API decides which levels it accepts
+    validate=True,  # the API checks the study and saves nothing; remove to declare it
+    # verbose=True,
+)
+PACIFIC = ZoneInfo("America/Los_Angeles")
+START = datetime(2030, 12, 16, tzinfo=PACIFIC)  # midnight Pacific
+END = datetime(2030, 12, 30, tzinfo=PACIFIC)  # midnight Pacific, exclusive
+COLUMNS = Columns(outcome_var="conversions", geo_var="geo", date_var="date")</code></pre>
+<p>The data are simulated, and the geo codes (<code>com-2001</code> to <code>com-2025</code>, in the Comscore market format) and the business and ad account IDs are placeholders. <a href="install.html">Install</a> covers getting a token and your own IDs.</p>
+<div class="callout note"><p>In a script, put this code under <code>if __name__ == "__main__":</code>. {{project}} runs its inference in worker processes that re-import the script, and a real submit, update or stop refuses to run in one. Notebooks don't need this.</p></div>
+
+<h2>Declare the study</h2>
+<p><code>SavedSettings.from_holdout</code> builds <code>planned</code>: the holdout, dates and intervention of a study you planned without a {{project}} design. It saves no estimator, so the analysis chooses one by rolling-origin cross-validation. <code>submit_geo_study</code> declares the study with <code>POST /&lt;BUSINESS_ID&gt;/ad_studies</code>, sending the holdout as the cell's <code>exclusion_geo</code>, and returns <code>settings</code>: <code>planned</code> with the new study's ID. It needs your own IDs and token, so <code>ready_to_submit</code> stays <code>False</code> and the block shows <code>planned</code>, and its summary reads <code>not submitted</code>. A real submit prints the request, then <code>STUDY SUBMITTED</code> and a link to the study's setup page; if you change the study there, reconcile the settings as shown below and save them again.</p>
+<pre><code class="language-python">planned = SavedSettings.from_holdout(
+    # Comscore markets here; US states (r-) and ZIP codes (z-1_) work too. Mixing
+    # levels works, but we advise against it: analysis then needs allow_mixed_levels.
+    holdout_geos=["com-2001", "com-2002"],
+    start_time=START,
+    end_time=END,
+    intervention=Intervention.GO_DARK,
+)
+# With your own IDs and token in SUBMIT, set ready_to_submit = True to declare it:
+ready_to_submit = False
+if ready_to_submit:
+    settings = submit_geo_study(planned, **SUBMIT)
+else:
+    settings = planned
+settings</code></pre>
+<details class="code-output"><summary>Example output</summary>
+<pre><code>Intervention   GO_DARK
+Holdout geos   2: com-2001, com-2002
+Exposed geos   not saved; ALL_OTHER_GEOS uses every panel geo outside the holdout
+Start / end    2030-12-16 08:00 to 2030-12-30 08:00 UTC (end exclusive)
+Estimator      not saved; analysis chooses by rolling-origin cross-validation
+Inference      95% two-sided; the estimator's default
+Study ID       not submitted</code></pre>
+</details>
+<p>With your IDs and token in <code>SUBMIT</code> and <code>ready_to_submit = True</code>, the call prints the request with the token redacted. With <code>validate=True</code>, the API checks the request and saves nothing, and the call returns the settings unchanged; without it, the call creates the study and returns the settings with the new study's ID. Save them before the study starts with <code>settings.save("study_settings.json")</code>, and read them back with <code>SavedSettings.load("study_settings.json")</code>: they are what the analysis reads.</p>
+
+<h2>Read the study back</h2>
+<p><code>read_geo_study</code> returns the study as the API stores it, in a <code>GeoStudy</code>: its name, dates, cell and holdout geos. Its summary adds a state derived from the dates: scheduled, running or ended. The API reports a stopped study as missing to apps outside Meta, so <code>read_geo_study</code> raises for it. <code>reconcile_settings</code> makes the saved settings follow the stored study, warning on each difference, such as a holdout or end changed outside {{project}}. Until a study is declared, there is nothing to read:</p>
+<pre><code class="language-python">study = None
+if settings.study_id is None:
+    print(
+        "No study was declared, so there is none to read. "
+        "Declare one above."
+    )
+else:
+    study = read_geo_study(settings.study_id, **CONNECTION)
+    settings = reconcile_settings(settings, study)
+study</code></pre>
+<details class="code-output"><summary>Example output</summary>
+<pre><code>No study was declared, so there is none to read. Declare one above.</code></pre>
+</details>
+<p>For a study declared outside {{project}}, <code>SavedSettings.from_study(study, intervention=...)</code> builds the settings from the stored study and keeps its study ID, so reading and updating work on it. <a href="declaration-api.html#read-a-study">Read a study</a> lists every field.</p>
+
+<h2>Update or stop the study</h2>
+<p><code>update_geo_study</code> changes a submitted study's <code>holdout_geos</code>, <code>start_time</code> (only before the study starts), <code>end_time</code> or any of them, and returns the settings that match what the API stored. For late changes it warns rather than refusing: holdout geos changed after the start go in <code>switched_geos</code>, which the analysis leaves out, and a shorter study loses power. It refuses to move the start of a study that has started or was canceled, or the end of a study that has ended or was canceled, and it refuses a new date that isn't in the future or an end that isn't after the start. <a href="declaration-api.html#update-a-study">Update a study</a> gives the full rules. A live run here moves the study's start and end two days earlier, to midnight Pacific on Dec 14 and Dec 28. Until a study is declared, it prints a similar notice and shows the settings unchanged.</p>
+<pre><code class="language-python">if settings.study_id is None:
+    print(
+        "No study was declared, so there is none to update. "
+        "Declare one above."
+    )
+else:
+    settings = update_geo_study(
+        settings,
+        **CONNECTION,
+        start_time=START - timedelta(days=2),
+        end_time=END - timedelta(days=2),
+    )
+settings</code></pre>
+<details class="code-output"><summary>Example output</summary>
+<pre><code>No study was declared, so there is none to update. Declare one above.
+Intervention   GO_DARK
+Holdout geos   2: com-2001, com-2002
+Exposed geos   not saved; ALL_OTHER_GEOS uses every panel geo outside the holdout
+Start / end    2030-12-16 08:00 to 2030-12-30 08:00 UTC (end exclusive)
+Estimator      not saved; analysis chooses by rolling-origin cross-validation
+Inference      95% two-sided; the estimator's default
+Study ID       not submitted</code></pre>
+</details>
+<p>Reading the study back shows the update; until a study is declared, the block shows nothing.</p>
+<pre><code class="language-python"># Read the study back to see the update:
+read_geo_study(settings.study_id, **CONNECTION) if settings.study_id else None</code></pre>
+<p>To end a study early instead, <code>stop_geo_study</code> sends <code>DELETE /&lt;STUDY_ID&gt;</code> and returns the settings ending at the stop and recording it, printing <code>STUDY STOPPED</code>. With no <code>validate</code> option, it prints the <code>DELETE</code> request and sends it. Save the settings it returns. The API doesn't return a stopped study to apps outside Meta, so the analysis reads them instead of the stored study. See <a href="declaration-api.html#stop-a-study">Stop a study</a>.</p>
+<!-- norun -->
+<pre><code class="language-python">from {{package}} import stop_geo_study
+
+settings = stop_geo_study(settings, **CONNECTION)
+settings.save("study_settings.json")  # records the stop, which the analysis reads</code></pre>
+
+<h2>Checks before any call</h2>
+<p>{{project}} rejects, before sending it, a request it can identify as invalid without calling the API. This block tries four: a start in the past, a malformed holdout code, a repeated one, and no ad entity. Each starts from <code>planned</code>, since settings that already hold a study ID can't be submitted again, and every call passes <code>validate=True</code>, so none can create a study; these four are rejected before any request is sent.</p>
+<pre><code class="language-python">from collections.abc import Callable
+from dataclasses import replace
+
+
+def check(label: str, make: Callable[[], object]) -> None:
+    try:
+        make()
+        print(f"accepted  {label}")
+    except (ValueError, TypeError) as e:
+        print(f"rejected  {label}: {e}")
+
+
+def submit(settings: SavedSettings = planned, **changes: object) -> None:
+    submit_geo_study(
+        settings, **{**SUBMIT, "validate": True, "verbose": False, **changes}
+    )
+
+
+past = datetime(2020, 1, 1, tzinfo=PACIFIC)
+check("start in the past", lambda: submit(replace(planned, start_time=past)))
+check("malformed code", lambda: submit(replace(planned, holdout_geos=["2001"])))
+check("repeated code", lambda: submit(replace(planned, holdout_geos=["com-2001"] * 2)))
+check("no ad entity", lambda: submit(adaccounts=[], campaigns=[], adsets=[]))</code></pre>
+<details class="code-output"><summary>Example output</summary>
+<pre><code>rejected  start in the past: GeoLift: `start_time` 2020-01-01 00:00:00-08:00 must be in the future to declare the study; now is ...
+rejected  malformed code: GeoLift: 1 holdout codes are malformed, e.g. ['2001']; known prefixes are ['com-', 'r-', 'z-1_'].
+rejected  repeated code: GeoLift: `holdout_geos` repeats ['com-2001'].
+rejected  no ad entity: GeoLift: the cell needs at least one ad account, campaign or ad set.</code></pre>
+</details>
+<p>The API applies its own rules, such as which geo levels and how many codes a study may use, and {{project}} leaves those checks to it. For the API's known {{project}} error subcodes, <code>StudyDeclarationAPIError</code> ends with a plain-language line on what went wrong and what to do; see <a href="troubleshooting.html#studydeclarationapierror">Troubleshooting</a>.</p>
+
+<h2>Design a holdout instead (optional)</h2>
+<p>{{project}} can also design the holdout on your history. <code>simulated_example_panel()</code> is a simulated daily panel of 25 geos, one row per geo and day from Jul 3 to Dec 29, 2030, and <code>history</code> holds its rows through Nov 16, 2030, which the designs read. Each design below chooses the geos on 56 days and computes the minimum detectable effect (MDE) on 4 consecutive 14-day windows with no effect, ending Nov 16, 2030, letting the standard error grow with the effect and giving an interval at the test's confidence level. The analysis further down uses the same panel.</p>
+<pre><code class="language-python">panel = simulated_example_panel()
+history = panel.query('date <= "2030-11-16"')
+panel.head()</code></pre>
+<details class="code-output"><summary>Example output</summary>
+<div class="out-table"><table>
+  <thead>
+    <tr>
+      <th></th>
+      <th>geo</th>
+      <th>date</th>
+      <th>conversions</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <th>0</th>
+      <td>com-2001</td>
+      <td>2030-07-03</td>
+      <td>1083.0</td>
+    </tr>
+    <tr>
+      <th>1</th>
+      <td>com-2001</td>
+      <td>2030-07-04</td>
+      <td>1029.0</td>
+    </tr>
+    <tr>
+      <th>2</th>
+      <td>com-2001</td>
+      <td>2030-07-05</td>
+      <td>1057.0</td>
+    </tr>
+    <tr>
+      <th>3</th>
+      <td>com-2001</td>
+      <td>2030-07-06</td>
+      <td>1035.0</td>
+    </tr>
+    <tr>
+      <th>4</th>
+      <td>com-2001</td>
+      <td>2030-07-07</td>
+      <td>1028.0</td>
+    </tr>
+  </tbody>
+</table></div>
+</details>
+
+<h3>The design chooses the holdout</h3>
+<p>The design fills the holdout to at least 20% of training conversions, holding out no geo with 4% of them or more (a fifth of that target, {{project}}'s <code>GO_DARK</code> default), and keeps <code>com-2007</code> exposed. It uses the default estimator for several holdout geos, GSDID (<code>"GSDID_noTW"</code> in code), and reports power to detect 5% and 10% effects. <code>SavedSettings.from_design</code> saves what the analysis would read: the holdout and exposed geos, the dates, the intervention and the estimator specification.</p>
+<pre><code class="language-python">design_a = design_geo_study(
+    GeoDesignConfig(
+        panel=history,
+        **COLUMNS,
+        intervention=Intervention.GO_DARK,
+        training_periods=56,
+        test_periods=14,
+        holdout_share=0.20,
+        forced_exposed_geos=["com-2007"],
+        effect_sizes=[0.05, 0.10],
+        effect_scale="relative",
+    )
+)
+design_a</code></pre>
+<details class="code-output"><summary>Example output</summary>
+<pre><code>Holdout search  succeeded: found a holdout that meets the constraints
+                (possible outcomes: succeeded, too little history, no feasible holdout,
+                search failed)
+Intervention    GO_DARK
+Holdout geos    7: com-2001, com-2002, com-2004, com-2009, com-2014, com-2017, com-2018
+Donor geos      18: com-2003, com-2005, com-2006, com-2007, com-2008, com-2010,
+                com-2011, com-2012, com-2013, com-2015, com-2016, com-2019, com-2020,
+                com-2021, com-2022, com-2023, com-2024, com-2025
+Holdout share   22.8% of training volume
+Estimator       GSDID_noTW, the default
+                the MDE assumes it; analysis chooses by rolling-origin cross-validation
+Training fit    RMSE 12.94 (1.51% of baseline)
+Test effect     -0.36% on the assumed-null test days
+Donor weights   com-2019 0.141, com-2005 0.101, com-2010 0.098, com-2023 0.079, com-2013 0.073, … and 13 more
+Power analysis  succeeded: MDE 1.55% relative / 13.24 per geo per day · 95% interval 1.26% to 2.21% relative / 10.78 to 18.93 per geo per day · 80% power · 95% two-sided · GSDID_noTW, bootstrap CI, 4 windows
+                (possible outcomes: succeeded, MDE out of reach, not run, fit failed,
+                no standard error, inference failed, inference turned off)
+Power           5.00% relative effect: 100% power · 10.00% relative effect: 100% power</code></pre>
+</details>
+<p>The search stops once the holdout reaches the target, so the realized share (22.8%) is at least the 20% asked for. The summary lists the treated arm first; under <code>GO_DARK</code> that is the holdout, and the exposed geos are its donors.</p>
+<pre><code class="language-python">settings_a = SavedSettings.from_design(design_a, start_time=START, end_time=END)
+settings_a</code></pre>
+<details class="code-output"><summary>Example output</summary>
+<pre><code>Intervention   GO_DARK
+Holdout geos   7: com-2001, com-2002, com-2004, com-2009, com-2014, com-2017, com-2018
+Exposed geos   18: com-2003, com-2005, com-2006, com-2007, com-2008, com-2010, com-2011,
+               com-2012, com-2013, com-2015, com-2016, com-2019, com-2020, com-2021,
+               com-2022, com-2023, com-2024, com-2025
+Start / end    2030-12-16 08:00 to 2030-12-30 08:00 UTC (end exclusive)
+Estimator      GSDID_noTW, the default; analysis chooses by rolling-origin cross-validation
+Inference      95% two-sided; bootstrap, CLT interval, 100 draws, seed 0
+Study ID       not submitted</code></pre>
+</details>
+<p><code>design_a.plot()</code> draws the power curve, where the band is the power interval and the whisker through the MDE dot is the MDE interval, then the MDE by test length.</p>
+<pre><code class="language-python">design_a.plot()</code></pre>
+<details class="code-output" data-figures="2"><summary>Example output, the power curve and the MDE by test length</summary>
+<img src="assets/outputs/end-to-end-11-1.png" alt="GSDID_noTW: Power by Effect Size" loading="lazy">
+<img src="assets/outputs/end-to-end-11-2.png" alt="GSDID_noTW: Minimum Detectable Effect (MDE) by Test Length" loading="lazy">
+</details>
+
+<h3>Evaluate a holdout you chose</h3>
+<p><code>holdout_geos</code> evaluates exactly that holdout and reports its MDE. Every other geo with training volume, except excluded ones, is exposed. With only 3 holdout geos it also warns that the MDE may be optimistic.</p>
+<pre><code class="language-python">design_b = design_geo_study(
+    GeoDesignConfig(
+        panel=history,
+        **COLUMNS,
+        intervention=Intervention.GO_DARK,
+        training_periods=56,
+        test_periods=14,
+        holdout_geos=["com-2004", "com-2011", "com-2017"],
+    )
+)
+design_b</code></pre>
+<details class="code-output"><summary>Example output</summary>
+<div class="out-stderr"><pre><code>Warning: GeoLift: only 3 holdout geos: with fewer than 6, the multi-window MDE or its power curve may be optimistic.</code></pre></div>
+<pre><code>Holdout search  succeeded: found a holdout that meets the constraints
+                (possible outcomes: succeeded, too little history, no feasible holdout,
+                search failed)
+Intervention    GO_DARK
+Holdout geos    3: com-2004, com-2011, com-2017
+Donor geos      22: com-2001, com-2002, com-2003, com-2005, com-2006, com-2007,
+                com-2008, com-2009, com-2010, com-2012, com-2013, com-2014, com-2015,
+                com-2016, com-2018, com-2019, com-2020, com-2021, com-2022, com-2023,
+                com-2024, com-2025
+Holdout share   10.1% of training volume
+Estimator       GSDID_noTW, the default
+                the MDE assumes it; analysis chooses by rolling-origin cross-validation
+Training fit    RMSE 19.96 (2.24% of baseline)
+Test effect     +0.75% on the assumed-null test days
+Donor weights   com-2007 0.088, com-2016 0.067, com-2006 0.066, com-2018 0.055, com-2013 0.055, … and 17 more
+Power analysis  succeeded: MDE 2.21% relative / 19.76 per geo per day · 95% interval 1.86% to 3.24% relative / 16.56 to 28.95 per geo per day · 80% power · 95% two-sided · GSDID_noTW, bootstrap CI, 4 windows
+                (possible outcomes: succeeded, MDE out of reach, not run, fit failed,
+                no standard error, inference failed, inference turned off)</code></pre>
+</details>
+<pre><code class="language-python">settings_b = SavedSettings.from_design(design_b, start_time=START, end_time=END)
+settings_b</code></pre>
+<details class="code-output"><summary>Example output</summary>
+<pre><code>Intervention   GO_DARK
+Holdout geos   3: com-2004, com-2011, com-2017
+Exposed geos   22: com-2001, com-2002, com-2003, com-2005, com-2006, com-2007, com-2008,
+               com-2009, com-2010, com-2012, com-2013, com-2014, com-2015, com-2016,
+               com-2018, com-2019, com-2020, com-2021, com-2022, com-2023, com-2024,
+               com-2025
+Start / end    2030-12-16 08:00 to 2030-12-30 08:00 UTC (end exclusive)
+Estimator      GSDID_noTW, the default; analysis chooses by rolling-origin cross-validation
+Inference      95% two-sided; bootstrap, CLT interval, 100 draws, seed 0
+Study ID       not submitted</code></pre>
+</details>
+<p>To declare a designed holdout instead of the one above, submit <code>settings_a</code> or <code>settings_b</code> with the same <code>SUBMIT</code>. <a href="set-up-a-study.html">Set up a study</a> covers every design option.</p>
+
+<h2>While the study runs</h2>
+<ol>
+  <li><strong>Allow for the holdout to take effect.</strong> Holdout enforcement isn't instant. Schedule <code>start_time</code> with a buffer, or start the analysis a day later with <code>analyze_geo_study(..., treatment_ds=...)</code>, so a partly untreated first day doesn't dilute the effect. A saved study, or a read-back that matches your settings, confirms the declaration only; it doesn't show that delivery has changed. See <a href="declaration-api.html#how-the-holdout-is-applied">How the holdout is applied</a>.</li>
+  <li><strong>Let it run</strong> without changing the cell's ads or geos.</li>
+  <li><strong>Collect</strong> geo-by-day outcome data covering the pre-period and the study period. The API doesn't return per-geo outcomes, so the panel comes from your own data. Use the same geo codes as the holdout.</li>
+  <li><strong>Check the stored study.</strong> Passing <code>connection=CONNECTION</code> to <code>analyze_geo_study</code> reads the study first and brings in any change made outside {{project}}, such as an edited holdout or a moved end. The API doesn't return a stopped study to apps outside Meta, so after stopping one, keep the settings <code>stop_geo_study</code> returned, since they record the stop for the analysis.</li>
+</ol>
+
+<h2>Analyze the study</h2>
+<p>After the study, analyze your own geo-by-day outcomes. This block analyzes the <code>settings</code> declared above, on the simulated panel from the design section (loaded again here in case you skipped it). <code>simulate_lift</code> stands in for the observed outcomes by reducing the holdout's conversions by 10% from the study's first day. <code>exposed=ALL_OTHER_GEOS</code> analyzes the saved exposed arm, or every panel geo outside the holdout when none is saved, as here. <code>connection=CONNECTION</code> lets the analysis read a submitted study first and check the settings against it; these settings hold no study ID, so it reads nothing.</p>
+<pre><code class="language-python">panel = simulated_example_panel()
+analysis = analyze_geo_study(
+    simulate_lift(
+        panel, settings.holdout_geos, settings.start_time.date().isoformat(), lift=-0.10
+    ),
+    settings,
+    exposed=ALL_OTHER_GEOS,
+    **COLUMNS,
+    connection=CONNECTION,
+)
+analysis</code></pre>
+<details class="code-output"><summary>Example output</summary>
+<pre><code>Fit                succeeded: fit and interval available
+                   (possible outcomes: succeeded, fit failed, no interval,
+                   inference turned off)
+Estimator          GSDID_noTW, chosen by rolling_origin cross-validation
+Selection          rolling_origin mean MSE: GSDID_noTW 514.7 (winner), SDID_noTW 622.9,
+                   SDID 752.8, GSDID 753.1
+Treated            2 holdout geos: com-2001, com-2002
+Donors             23 exposed geos: com-2003, com-2004, com-2005, com-2006, com-2007,
+                   com-2008, com-2009, com-2010, com-2011, com-2012, com-2013, com-2014,
+                   com-2015, com-2016, com-2017, com-2018, com-2019, com-2020, com-2021,
+                   com-2022, com-2023, com-2024, com-2025
+Study days         2030-12-16 to 2030-12-29 (14 days)
+Effect             ATT = -94.1925  95% CI [-108.4423, -79.9428]  (bootstrap, CLT interval)  significant
+Relative effect    -11.23%  95% CI [-12.93%, -9.53%]
+Validity warnings  1</code></pre>
+</details>
+<p>The effect, about 94 fewer conversions per holdout geo per day or 11.2%, is close to the simulated 10% drop. <code>analysis.validity_warnings</code> holds a note naming the estimator rolling-origin cross-validation chose. Pass <code>verbose=True</code> to also print the fit report. <a href="analyze-results.html">Analyze results</a> describes every field of the result.</p>
+
+<h3>How the declaration maps to the model</h3>
+<p><code>SavedSettings</code> holds the holdout geos, start and end, intervention, frozen specification, the exposed arm when one is known (a design saves it) and any switched geos. <code>analyze_geo_study</code> combines those settings with your panel and, when no exposed arm is saved, the exposed geos you pass, then builds the model input for you. <code>settings.summary()</code>, which is also the settings' repr, shows these values as plain text; <code>settings.to_json()</code> adds the format and package versions.</p>
+<table>
+  <tr><th>Declaration or data</th><th>Model input</th><th>Rule</th></tr>
+  <tr><td>Geo level and IDs</td><td>panel, <code>geo_var</code></td><td>IDs are strings that match the holdout codes exactly. The panel uses the same geo level as <code>exclusion_geo</code>.</td></tr>
+  <tr><td>Outcome</td><td>panel, <code>outcome_var</code></td><td>Daily values per geo, in your own units.</td></tr>
+  <tr><td>Outcome dates</td><td>panel, <code>date_var</code></td><td>An unbroken daily calendar. Duplicate geo-days are rejected, a missing geo-day raises unless <code>zero_fill=True</code>, and a day missing for every geo always raises.</td></tr>
+  <tr><td><code>start_time</code></td><td><code>treatment_ds</code></td><td>The first treated day: the calendar date of <code>start_time</code> in the analysis timezone (US Pacific by default).</td></tr>
+  <tr><td><code>end_time</code></td><td><code>post_end_ds</code></td><td>The last post-period day. <code>end_time</code> is exclusive (below).</td></tr>
+  <tr><td><code>exclusion_geo</code></td><td><code>holdout_geos</code> and <code>intervention</code></td><td><code>GO_DARK</code> treats the holdout geos and uses the exposed geos as donors; <code>LAUNCH</code> treats the exposed geos and uses the holdout as donors.</td></tr>
+  <tr><td>Exposed arm</td><td><code>exposed</code></td><td>Not part of the declaration. <code>ALL_OTHER_GEOS</code> uses the saved exposed arm, or every panel geo outside the holdout.</td></tr>
+  <tr><td>Geos changed after the start</td><td><code>switched_geos</code></td><td>Left out of both arms and the panel.</td></tr>
+  <tr><td>Estimator</td><td><code>estimator</code></td><td>From the saved specification when chosen at design; otherwise chosen by rolling-origin cross-validation.</td></tr>
+  <tr><td>Confidence level, sidedness, inference</td><td><code>confidence_level</code>, <code>ci_tails</code>, <code>inference</code></td><td>95% two-sided by default. Cross-validation preserves explicit inference settings, including <code>inference=[]</code>.</td></tr>
+  <tr><td>Aggregation</td><td><code>aggregation_method</code></td><td>From the saved specification; <code>"mean"</code> for SC or ASC with several treated geos when none is saved.</td></tr>
+</table>
+<ul>
+  <li><strong><code>end_time</code> is exclusive.</strong> The last analysis day is the date of <code>end_time</code> in the analysis timezone, or the day before when <code>end_time</code> falls at midnight. Here <code>END</code> is midnight Pacific on Dec 30, so the study days are Dec 16 to Dec 29. A panel that stops early is analyzed through its last day, with a warning and <code>panel_complete=False</code>. Pass <code>timezone</code>, <code>treatment_ds</code> or <code>post_end_ds</code> to override.</li>
+  <li><strong>A study declared outside {{project}}.</strong> <code>read_geo_study</code> reads it by ID, and <code>SavedSettings.from_study(study, intervention=...)</code> builds settings from it and keeps its ID. Pass the intervention, since the API doesn't store it.</li>
+</ul>
+
+<h3>Reading the sign</h3>
+<p>The intervention is <code>LAUNCH</code> or <code>GO_DARK</code>. A study on a running campaign is <code>GO_DARK</code>: during the study, its covered ads aren't delivered in the <code>exclusion_geo</code> geos. A campaign that launches at the study start is <code>LAUNCH</code>. Effect signs are never flipped:</p>
+<ul>
+  <li>In a <code>GO_DARK</code> study the holdout geos are treated: they stop receiving ads, so if the ads are effective their outcomes fall and the effect is <strong>negative</strong>.</li>
+  <li>In a <code>LAUNCH</code> study the exposed geos are treated: they gain the campaign, so an effective campaign shows a <strong>positive</strong> effect.</li>
+</ul>
+<p>To report a <code>GO_DARK</code> result as the share of outcomes the ads caused, flip the sign of the effect and swap the interval's ends:</p>
+<pre><code class="language-python">result = analysis.result
+lo, hi = result.relative_ci
+print(f"Going dark cost the holdout geos {-result.relative_att:.1%} of their conversions "
+      f"(95% CI {-hi:.1%} to {-lo:.1%})")</code></pre>
+<details class="code-output"><summary>Example output</summary>
+<pre><code>Going dark cost the holdout geos 11.2% of their conversions (95% CI 9.5% to 12.9%)</code></pre>
+</details>
+
+<h2>Plot the fit</h2>
+<pre><code class="language-python">analysis.plot()</code></pre>
+<details class="code-output" data-figures="2"><summary>Example output: the first two of the five figures it draws</summary>
+<img src="assets/outputs/end-to-end-16-1.png" alt="GSDID: −11.23% · 95% CI [−12.93%, −9.53%]" loading="lazy">
+<img src="assets/outputs/end-to-end-16-2.png" alt="GSDID: Gap and Cumulative Effect" loading="lazy">
+</details>
+<p><code>plot</code> draws, in the {{project}} style:</p>
+<ul>
+  <li>the holdout's observed and counterfactual conversions, titled with the relative effect and its interval, with the pre- and post-treatment means marked and labeled at the right edge and the fit's time weights as bars;</li>
+  <li>the daily gap and its cumulative sum, whose last point is the days times the average effect;</li>
+  <li>the same two charts for the <a href="analyze-results.html#6-check-the-diagnostics">backdating check</a>;</li>
+  <li>the trends of the top-weighted donor geos, up to five, beside the holdout.</li>
+</ul>
+<p><code>analysis.plot(style="classic")</code> draws the classic plots instead. Then check the diagnostics and export the result as described in <a href="analyze-results.html">Analyze results</a>.</p>

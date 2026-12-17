@@ -1,0 +1,321 @@
+<!-- title: Analyze results -->
+<!-- description: Estimate lift from your own geo-by-day panel with analyze_geo_study: the estimand, the input rules, estimators, results, inference, diagnostics, plots, model selection and power. -->
+
+<p>After a study ends, you estimate its effect from your own panel of outcomes by geo and day, covering the period before the study and the study itself. The Study Declaration API returns no outcomes and runs no analysis. {{package}} runs it on your data, so you can analyze any geo experiment, declared on Meta or not, including ones at geo levels the API doesn't accept. Six steps follow, then errors, model selection and power:</p>
+<ol>
+  <li><a href="#1-prepare-the-panel">Prepare the panel.</a></li>
+  <li><a href="#2-run-the-analysis">Run the analysis</a> with <code>analyze_geo_study</code>.</li>
+  <li><a href="#3-the-estimator">Check the estimator</a> it used.</li>
+  <li><a href="#4-read-the-result">Read the result</a> and plot the fit.</li>
+  <li><a href="#5-inference">Choose the inference method</a>, or keep the default.</li>
+  <li><a href="#6-check-the-diagnostics">Check the diagnostics.</a></li>
+</ol>
+<p>{{project}} builds a weighted combination of donor geos that tracks the treated geos before the study. That combination is the counterfactual: what the treated geos would have done without the change. The gap between observed and counterfactual outcomes during the study is the effect.</p>
+
+<div class="notebook-card">
+  <div class="nb-text">
+    <p class="nb-title">Example notebook</p>
+    <p>The walkthrough notebook sets up a study, then runs this analysis on the simulated panel that ships with {{project}} and plots the fit. Declaring, reading and updating a study need your own IDs and token, so the notebook skips them until you enable them, as <a href="end-to-end.html">End to end</a> explains; the design and analysis run as they are. It also ships with the package as <code>{{package}}/examples/geolift_walkthrough.ipynb</code>.</p>
+  </div>
+  <div class="nb-actions">
+    <a class="btn primary" href="{{repo_url}}/blob/main/geolift/examples/geolift_walkthrough.ipynb">View on GitHub</a>
+    <a class="btn secondary" href="{{repo_url}}/raw/main/geolift/examples/geolift_walkthrough.ipynb">Download .ipynb</a>
+  </div>
+</div>
+
+<h2>The estimand</h2>
+<p>{{project}} reports the average effect per treated geo and study day, in outcome units (<code>att</code>) and as a fraction of the counterfactual (<code>relative_att</code>). A <code>LAUNCH</code> study estimates the average treatment effect on the treated (ATT). In a <code>GO_DARK</code> study, the holdout geos do not receive the ads, so they are the controls with respect to the ads, and the study estimates the negative of the average treatment effect on the controls (ATC).</p>
+<ul class="more-list">
+  <li><details class="more"><summary>Mathematical Definition of ATT</summary><div class="more-body">
+<p>Geo \(i\) on day \(t\) has outcome \(Y_{it}(1)\) with the ads and \(Y_{it}(0)\) without them. \(\mathcal{T}\) is the set of \(N_1\) treated geos and \(\mathcal{P}\) the set of \(T_{\text{post}}\) study days. In a <code>LAUNCH</code> study \(\mathcal{T}\) is the exposed geos. The ATT in levels and relative to the counterfactual is</p>
+<div class="math">\[\tau = \frac{1}{N_1 T_{\text{post}}} \sum_{i \in \mathcal{T}} \sum_{t \in \mathcal{P}} \left(Y_{it}(1) - Y_{it}(0)\right)\]
+\[\tau_{\text{rel}} = \frac{\sum_{i \in \mathcal{T}} \sum_{t \in \mathcal{P}} \left(Y_{it}(1) - Y_{it}(0)\right)}{\sum_{i \in \mathcal{T}} \sum_{t \in \mathcal{P}} Y_{it}(0)}\]</div>
+<p>Every treated geo and day has equal weight. For the treated geos only \(Y_{it}(1)\) is observed. With \(\bar Y_t\) their average outcome on day \(t\) and \(\hat Y_t(0)\) the fitted counterfactual for it, the estimates are</p>
+<div class="math">\[\hat\tau = \frac{1}{T_{\text{post}}} \sum_{t \in \mathcal{P}} \left(\bar Y_t - \hat Y_t(0)\right)\]
+\[\hat\tau_{\text{rel}} = \frac{\hat\tau}{\frac{1}{T_{\text{post}}} \sum_{t \in \mathcal{P}} \hat Y_t(0)}\]</div>
+<p><code>att</code> is \(\hat\tau\) and <code>relative_att</code> is \(\hat\tau_{\text{rel}}\), which is undefined (NaN) when the counterfactual mean is zero or negative. With <code>aggregation_method="sum"</code>, \(\bar Y_t\) is the treated geos' total, so <code>att</code> estimates \(N_1 \tau\) and <code>relative_att</code> still estimates \(\tau_{\text{rel}}\).</p>
+</div></details></li>
+  <li><details class="more"><summary>Mathematical Definition of ATC</summary><div class="more-body">
+<p>In a <code>GO_DARK</code> study \(\mathcal{T}\) is the holdout, and the ATC is the effect of the ads on these geos over the study days:</p>
+<div class="math">\[\tau_{\text{C}} = \frac{1}{N_1 T_{\text{post}}} \sum_{i \in \mathcal{T}} \sum_{t \in \mathcal{P}} \left(Y_{it}(1) - Y_{it}(0)\right)\]</div>
+<p>Here \(Y_{it}(0)\) is observed, and the fitted counterfactual \(\hat Y_t(1)\) estimates the holdout's average outcome with the ads. {{project}} reports the effect of going dark, \(\hat\tau = \frac{1}{T_{\text{post}}} \sum_{t \in \mathcal{P}} \left(\bar Y_t - \hat Y_t(1)\right)\), so <code>att</code> estimates \(-\tau_{\text{C}}\) and <code>relative_att</code> estimates</p>
+<div class="math">\[r = \frac{\sum_{i \in \mathcal{T}} \sum_{t \in \mathcal{P}} \left(Y_{it}(0) - Y_{it}(1)\right)}{\sum_{i \in \mathcal{T}} \sum_{t \in \mathcal{P}} Y_{it}(1)}\]</div>
+<p>the change as a fraction of the holdout's outcomes with the ads, so \(-r\) is the share of those outcomes the ads caused (see <a href="end-to-end.html#reading-the-sign">Reading the sign</a>). On the scale of a <code>LAUNCH</code> <code>relative_att</code>, which divides by outcomes without the ads, the relative ATC is \(-r/(1+r)\). The summary labels the level effect ATT because the holdout is the arm whose exposure changes.</p>
+</div></details></li>
+</ul>
+
+<h2>1. Prepare the panel</h2>
+<p>A long-format table with one row per geo per day. The simulated panel that ships with {{package}} has this shape: 25 geos, <code>com-2001</code> to <code>com-2025</code>, from Jul 3 to Dec 29, 2030.</p>
+<table>
+  <tr><th>geo</th><th>date</th><th>conversions</th></tr>
+  <tr><td>com-2001</td><td>2030-07-03</td><td>1083.0</td></tr>
+  <tr><td>com-2001</td><td>2030-07-04</td><td>1029.0</td></tr>
+  <tr><td>&hellip;</td><td>&hellip;</td><td>&hellip;</td></tr>
+  <tr><td>com-2002</td><td>2030-07-03</td><td>946.0</td></tr>
+  <tr><td>&hellip;</td><td>&hellip;</td><td>&hellip;</td></tr>
+</table>
+<ul>
+  <li><strong>Cover the pre-period and the study, every day.</strong> Use the same geo IDs as the saved holdout: strings, at the same geo level.</li>
+  <li><strong>Match the study's arms exactly.</strong> A panel geo in neither arm raises, and so does an arm geo missing from the panel. With <code>exposed=ALL_OTHER_GEOS</code> and an exposed arm saved in the settings, other panel geos are dropped with a warning instead.</li>
+  <li><strong>One row per geo per day.</strong> Duplicate geo-days are rejected; aggregate them first.</li>
+  <li><strong>Missing geo-days raise</strong> unless you pass <code>zero_fill=True</code>, which fills each one with a zero outcome and counts them in <code>analysis.zero_filled_cells</code>. A missing row is rarely a true zero, so check the count. A day missing for every geo raises either way.</li>
+  <li><strong>Outcomes must be numeric and finite.</strong> A row with a missing (NaN) outcome raises; <code>zero_fill</code> fills only absent rows.</li>
+  <li><strong>Dates are calendar days</strong>, as datetimes at midnight or date strings. Numeric dates, such as Unix times, raise <code>TypeError</code>; times of day raise <code>ValueError</code>.</li>
+</ul>
+
+<h2>2. Run the analysis</h2>
+<p><code>analyze_geo_study</code> reads the holdout geos, dates, intervention and frozen analysis specification from the <a href="quickstart.html#save-the-settings">saved settings</a>, and for a designed study the exposed arm too. You supply the panel, the exposed arm and the column names.</p>
+<p>This example analyzes the two-geo <code>GO_DARK</code> study from the <a href="quickstart.html">quick start</a>. <code>simulate_lift</code> stands in for the observed outcomes: it returns the simulated panel with the holdout's conversions 10% lower from Dec 16.</p>
+<pre><code class="language-python">from datetime import datetime
+from zoneinfo import ZoneInfo
+
+from {{package}} import ALL_OTHER_GEOS, Columns, Intervention, SavedSettings, analyze_geo_study
+from {{package}}.datasets import simulate_lift, simulated_example_panel
+
+PACIFIC = ZoneInfo("America/Los_Angeles")
+START = datetime(2030, 12, 16, tzinfo=PACIFIC)  # midnight Pacific
+END = datetime(2030, 12, 30, tzinfo=PACIFIC)  # midnight Pacific, exclusive
+COLUMNS = Columns(outcome_var="conversions", geo_var="geo", date_var="date")
+
+# For your own study, load the settings you saved: SavedSettings.load("study_settings.json"),
+# and pass connection=Connection(access_token=...) to analyze_geo_study so it checks them against the stored study.
+settings = SavedSettings.from_holdout(
+    holdout_geos=["com-2001", "com-2002"],
+    start_time=START,
+    end_time=END,
+    intervention=Intervention.GO_DARK,
+)
+panel = simulated_example_panel()
+
+analysis = analyze_geo_study(
+    simulate_lift(panel, settings.holdout_geos, "2030-12-16", lift=-0.10),
+    settings,
+    exposed=ALL_OTHER_GEOS,
+    **COLUMNS,
+)
+analysis</code></pre>
+<details class="code-output"><summary>Example output</summary>
+<pre><code>Fit                succeeded: fit and interval available
+                   (possible outcomes: succeeded, fit failed, no interval,
+                   inference turned off)
+Estimator          GSDID_noTW, chosen by rolling_origin cross-validation
+Selection          rolling_origin mean MSE: GSDID_noTW 514.7 (winner), SDID_noTW 622.9,
+                   SDID 752.8, GSDID 753.1
+Treated            2 holdout geos: com-2001, com-2002
+Donors             23 exposed geos: com-2003, com-2004, com-2005, com-2006, com-2007,
+                   com-2008, com-2009, com-2010, com-2011, com-2012, com-2013, com-2014,
+                   com-2015, com-2016, com-2017, com-2018, com-2019, com-2020, com-2021,
+                   com-2022, com-2023, com-2024, com-2025
+Study days         2030-12-16 to 2030-12-29 (14 days)
+Effect             ATT = -94.1925  95% CI [-108.4423, -79.9428]  (bootstrap, CLT interval)  significant
+Relative effect    -11.23%  95% CI [-12.93%, -9.53%]
+Validity warnings  1</code></pre>
+</details>
+<ul>
+  <li>An analysis as a cell's last line shows its <code>summary()</code>, which is also its repr. In a script, <code>print(analysis)</code> shows the same.</li>
+  <li><code>exposed</code> is required and never assumed. <code>ALL_OTHER_GEOS</code> analyzes the exposed arm saved in the settings (by <code>from_design</code>, or by <code>from_holdout</code> or <code>from_study</code> given <code>exposed_geos</code>) and drops other panel geos with a warning. With no saved arm, as here, it means every panel geo outside the holdout. It doesn't check that those geos received ads.</li>
+  <li>To analyze every panel geo despite a saved arm, pass <code>dataclasses.replace(settings, exposed_geos=None)</code>. An explicit list of exposed geos must match a saved arm.</li>
+  <li>The fit's progress report is off by default. <code>verbose=True</code> prints it; the result is the same either way, and validity warnings are kept in <code>validity_warnings</code>.</li>
+  <li>The effect is in conversions per holdout geo per day. In a <code>GO_DARK</code> study an effective campaign shows a <strong>negative</strong> effect, since the holdout stopped receiving the ads.</li>
+</ul>
+<p>For a study you didn't save settings for, build them with <code>SavedSettings.from_holdout</code> as above, or with <code>SavedSettings.from_study(study, intervention=...)</code> for a study declared on Meta and read back with <code>read_geo_study</code>. See <a href="set-up-a-study.html">Set up a study</a>.</p>
+<div class="callout note"><p>In a script, put this code under <code>if __name__ == "__main__":</code>. {{project}} runs its inference in worker processes that re-import the script. Notebooks don't need this.</p></div>
+
+<h3>Arguments</h3>
+<p>Everything after <code>settings</code> is keyword-only.</p>
+<table class="params">
+  <tr><th>Argument</th><th>Default</th><th>Meaning</th></tr>
+  <tr><td>panel</td><td>Required</td><td>One row per geo and day, covering exactly the holdout and exposed geos through the analysis end. With a saved exposed arm and <code>ALL_OTHER_GEOS</code>, other panel geos are dropped with a warning instead.</td></tr>
+  <tr><td>settings</td><td>Required</td><td>The study's <code>SavedSettings</code>: holdout geos, dates, intervention, frozen analysis specification and, when saved, the exposed arm.</td></tr>
+  <tr><td>exposed</td><td>Required</td><td>Exposed geo IDs, or <code>ALL_OTHER_GEOS</code>: the saved exposed arm when the settings have one, otherwise every panel geo outside the holdout. An explicit list must match a saved arm. The settings' <code>switched_geos</code> are left out of both arms.</td></tr>
+  <tr><td>outcome_var</td><td>Required</td><td>Numeric outcome column.</td></tr>
+  <tr><td>geo_var</td><td>Required</td><td>Geo ID column.</td></tr>
+  <tr><td>date_var</td><td>Required</td><td>Daily calendar-date column.</td></tr>
+  <tr><td>estimator</td><td>One chosen at design, otherwise one chosen by <a href="#model-selection">rolling-origin cross-validation</a></td><td>An estimator to fit instead: <code>"SC"</code>, <code>"ASC"</code>, <code>"SDID"</code>, <code>"GSDID"</code> or a variant. Changing the estimator updates defaults and keeps explicit inference and aggregation choices.</td></tr>
+  <tr><td>selection</td><td>None</td><td><code>"rolling_origin"</code> or <code>"full_fission"</code>: choose the estimator by cross-validation on the pre-period and fit the selected estimator (see <a href="#model-selection">Model selection</a>). Not with <code>estimator</code> or <code>aggregation_method</code>.</td></tr>
+  <tr><td>inference</td><td>The saved methods</td><td>Inference methods (<a href="#5-inference">step 5</a>), e.g. <code>[Placebo(ci_method="clt")]</code>; <code>[]</code> disables inference.</td></tr>
+  <tr><td>confidence_level</td><td>The saved level</td><td>Confidence level of the interval.</td></tr>
+  <tr><td>ci_tails</td><td>The saved sides</td><td><code>"two"</code>, or the finite bound of a one-sided interval (<code>"lower"</code> tests a positive effect).</td></tr>
+  <tr><td>aggregation_method</td><td>The saved or default aggregation</td><td><code>"mean"</code> or <code>"sum"</code> to combine several treated geos into one series.</td></tr>
+  <tr><td>treatment_ds</td><td>The date of <code>start_time</code></td><td>First treated day.</td></tr>
+  <tr><td>post_end_ds</td><td>The panel's last day, capped at the declared end day</td><td>Last post-period day, included.</td></tr>
+  <tr><td>timezone</td><td>The settings' <code>timezone</code>, else <code>"America/Los_Angeles"</code></td><td>IANA timezone that turns the saved study times into panel days. Pass it only if your panel's days are in another timezone than the study's.</td></tr>
+  <tr><td>zero_fill</td><td><code>False</code></td><td>Fill missing geo-days with a zero outcome and count them. A day missing for every geo raises either way.</td></tr>
+  <tr><td>levels</td><td>Comscore markets, US states and US ZIP codes</td><td>Known geo levels, used to check whether the geo IDs mix levels and to fill <code>analysis.geo_levels</code>.</td></tr>
+  <tr><td>allow_mixed_levels</td><td><code>False</code></td><td>Analyze geos that mix known levels with a warning instead of raising. We strongly recommend one level per study, since areas at different levels can overlap.</td></tr>
+  <tr><td>verbose</td><td><code>False</code></td><td><code>True</code> prints the fit report: progress, sample sizes, weight and effect tables, and the runtime. A notice still prints when an inference method is dropped.</td></tr>
+  <tr><td>connection</td><td><code>None</code></td><td>A <code>Connection</code> to read the study with, so settings that hold a <code>study_id</code> are checked against the stored study before fitting.</td></tr>
+</table>
+
+<h3>How the study maps to days</h3>
+<ul>
+  <li>The first treated day is the calendar date of <code>start_time</code> in <code>timezone</code>. The settings keep the timezone you gave <code>start_time</code>, so a study that starts at midnight in New York starts on that day there. Settings without one, such as those from <code>SavedSettings.from_study</code> or with a start in <code>datetime.timezone.utc</code>, use US Pacific. If you pass neither <code>timezone</code> nor <code>treatment_ds</code>, a start that isn't at midnight warns.</li>
+  <li>The declared end day is the date of <code>end_time</code>, or the day before when <code>end_time</code> is at midnight, since the end is exclusive. Rows after it are dropped. Here the study runs Dec 16 to Dec 29.</li>
+  <li>If the panel stops earlier, the analysis runs through the panel's last day, warns, and sets <code>panel_complete=False</code>. Rerun once the panel covers the whole study.</li>
+  <li>Passing <code>treatment_ds</code> or <code>post_end_ds</code> overrides these days.</li>
+  <li>Under <code>LAUNCH</code> the exposed geos are treated and the holdout geos are donors. Under <code>GO_DARK</code> the holdout geos are treated and the exposed geos are donors.</li>
+  <li>Geos in <code>settings.switched_geos</code>, which changed arms after the study started, are left out of the analysis with a warning.</li>
+</ul>
+
+<h2>3. The estimator</h2>
+<p>An estimator chosen at design is fitted as saved. Otherwise the design's MDE uses the default for the number of treated geos, and the analysis chooses one by <a href="#model-selection">rolling-origin cross-validation</a>:</p>
+<table>
+  <tr><th><code>GeoDesignConfig.estimator</code></th><th>Method</th><th>When to use it</th></tr>
+  <tr><td><code>None</code> (default)</td><td>ASC for one treated geo; GSDID (<code>"GSDID_noTW"</code> in code) for two or more</td><td>Recommended starting point</td></tr>
+  <tr><td><code>"ASC"</code></td><td><a href="estimator-asc.html">Augmented synthetic control</a></td><td>Default for one treated geo</td></tr>
+  <tr><td><code>"GSDID"</code></td><td><a href="estimator-gsdid.html">Generalized synthetic difference-in-differences</a> (GSDID-TW)</td><td>Multi-geo alternative to the default GSDID</td></tr>
+  <tr><td><code>"SC"</code></td><td><a href="estimator-sc.html">Synthetic control</a></td><td>Non-augmented alternative</td></tr>
+  <tr><td><code>"SDID"</code></td><td><a href="estimator-sdid.html">Synthetic difference-in-differences</a> (SDID-TW)</td><td>Non-augmented multi-geo alternative</td></tr>
+</table>
+<p>Variants <code>"SC_noInt"</code> and <code>"ASC_noInt"</code> drop the intercept; <code>"SDID_noTW"</code> and <code>"GSDID_noTW"</code> drop the <a href="estimator-sdid.html#step-2-time-weights">time weights</a>. SC and ASC fit one treated series, so with several treated geos they average them into one (or sum them, with <code>aggregation_method="sum"</code>). SDID and GSDID fit several treated geos directly.</p>
+<p>Set <code>estimator</code>, <code>inference</code>, <code>confidence_level</code>, <code>ci_tails</code> and <code>aggregation_method</code> on <code>GeoDesignConfig</code> at design time. Analysis keeps explicit settings, including <code>inference=[]</code>, unless you override them. A different estimator gets fresh defaults for settings left to the design. Older files without default flags keep their saved values. If an engine is incompatible, the analysis warns and drops it. If all requested engines are incompatible, it warns and uses the estimator's default. <code>from_holdout</code> and <code>from_study</code> save the defaults: no estimator, a 95% two-sided interval and the estimator's default inference. To choose them for a holdout you already picked, evaluate it with <code>GeoDesignConfig(holdout_geos=..., estimator=...)</code> and save it with <code>SavedSettings.from_design</code>.</p>
+<p><code>analysis.estimator</code> and <code>analysis.estimator_source</code> report the estimator and how it was chosen. Covariates, DID, Mean2, staggered treatment and non-daily panels need the model classes directly: see <a href="api-reference.html#advanced-fit-models-directly">Advanced: fit models directly</a>. <a href="models.html">Models</a> explains how each estimator works.</p>
+
+<h2>4. Read the result</h2>
+<p><code>analyze_geo_study</code> returns a <code>GeoAnalysis</code>. Its <code>status</code> says whether the fit and its interval succeeded; <code>result</code> holds the estimates as a <code>FitResult</code>.</p>
+<p>The design and analysis reference lists every field of <a href="api-reference.html#analysis"><code>GeoAnalysis</code></a> and <a href="api-reference.html#fitresult"><code>FitResult</code></a>.</p>
+<pre><code class="language-python">result = analysis.result
+lo, hi = result.relative_ci
+print(f"Lift: {result.relative_att:.1%} ({result.confidence_level:.0%} CI {lo:.1%} to {hi:.1%})")
+
+# att is per treated geo per day, so the total over the study is att x geos x days
+days = (analysis.post_end_ds - analysis.treatment_ds).days + 1
+print(f"Total: {result.att * len(analysis.treated_geos) * days:,.0f} conversions")
+print(result)</code></pre>
+<details class="code-output"><summary>Example output</summary>
+<pre><code>Lift: -11.2% (95% CI -12.9% to -9.5%)
+Total: -2,637 conversions
+ATT = -94.1925  95% CI [-108.4423, -79.9428]  (bootstrap/clt)  significant</code></pre>
+</details>
+<p>A <code>FitResult</code> prints as a shorter form of the summary's Effect row: <code>bootstrap/clt</code> names the inference and interval methods, and <code>significant</code> or <code>not significant</code> says whether the interval excludes zero. When the fit combined several treated geos (SC or ASC, with mean or sum aggregation), a second line says how, such as <code>2 treated units averaged into one (mean)</code>, and the analysis summary adds an Aggregation row, such as <code>2 holdout geos averaged into one (mean)</code>. With <code>"sum"</code> aggregation, <code>att</code> already totals across geos, so multiply by the days only. To keep a readout, save <code>analysis.to_json()</code> and export <code>result.to_frame()</code>.</p>
+<div class="callout warning">
+  <p><code>is_significant=False</code> doesn't mean there was no effect. When the average effect wasn't tested, for example because inference failed, it is <code>None</code>. Check <code>ci</code> and <code>inference_result</code>, and report the interval.</p>
+</div>
+<p>Effect signs are never flipped. Under <code>LAUNCH</code> an effective campaign gives a positive effect; under <code>GO_DARK</code> a negative one, because the treated holdout geos stopped receiving the ads. See <a href="end-to-end.html#how-the-declaration-maps-to-the-model">How the declaration maps to the model</a>.</p>
+
+<h3>Plot the fit</h3>
+<pre><code class="language-python">analysis.plot()</code></pre>
+<details class="code-output" data-figures="2"><summary>Example output: the first two of the five figures it draws</summary>
+<img src="assets/outputs/analyze-results-3-1.png" alt="GSDID: −11.23% · 95% CI [−12.93%, −9.53%]" loading="lazy">
+<img src="assets/outputs/analyze-results-3-2.png" alt="GSDID: Gap and Cumulative Effect" loading="lazy">
+</details>
+<p><code>plot()</code> draws, in the {{project}} style:</p>
+<ul>
+  <li>The treated geos' observed and counterfactual outcomes (the holdout under <code>GO_DARK</code>, the exposed geos under <code>LAUNCH</code>), titled with the relative effect and its interval, with the pre- and post-treatment means marked and labeled at the right edge, and the time weights underneath for an SDID-family fit.</li>
+  <li>The daily gap and its cumulative sum, which ends at the number of days times the average effect.</li>
+  <li>The same two charts for the <a href="#6-check-the-diagnostics">backdating check</a>, and the placebo check when there is one treated series (one treated geo, or SC/ASC with several geos combined).</li>
+  <li>The trends of the top-weighted donor geos beside the treated series.</li>
+</ul>
+<p><code>analysis.plot(style="classic")</code> draws the classic plots instead. Other keyword arguments pass through, such as <code>outcome_label</code>, <code>labels</code> to rename the plots' wording, <code>show_weighted_donor_trends=False</code>, or <code>save_figures=True</code> with <code>file_path</code> to save PNG files, which needs the <code>plots</code> extra (<a href="install.html">Install</a>).</p>
+
+<h2>5. Inference</h2>
+<ul>
+  <li>Default: a 95% two-sided interval. A one-sided interval (<code>ci_tails="lower"</code> or <code>"upper"</code>) needs a direction registered in advance.</li>
+  <li>One treated series (one geo, or several averaged or summed for SC/ASC): placebo inference.</li>
+  <li>SDID/GSDID with several treated geos: cluster bootstrap, 100 draws with seed 0, as in the example above (<code>bootstrap, CLT interval</code>).</li>
+  <li>To choose methods, pass <code>inference=[...]</code> to <code>GeoDesignConfig</code> with methods from <code>{{package}}.scmtools</code>: <code>Placebo</code>, <code>Bootstrap</code>, <code>Jackknife</code>, <code>Permutation</code> or <code>Conformal</code>. The reported interval comes from the estimator's default method when it is in your list, and otherwise from the first listed method that runs. <code>result.comparison</code> shows each method's interval.</li>
+  <li>An inference method that isn't applicable to the data's shape is dropped with a warning. If none of the requested methods applies, the estimator's default method is used instead.</li>
+  <li>A method that fails while running is dropped with a warning, and the next one that ran supplies the reported interval. If every method fails, the status is <code>"inference_unavailable"</code> and the point estimate is kept.</li>
+  <li><code>inference=[]</code> turns inference off intentionally. The status is then <code>"inference_disabled"</code>, not a failure, and the design reports no MDE.</li>
+  <li>Leave-one-out effects (<code>result.loo_effects</code>) appear only when <code>Jackknife</code> is requested. No default includes it.</li>
+</ul>
+<p>See <a href="variance.html">Variance calculations</a> for each method.</p>
+
+<h2>6. Check the diagnostics</h2>
+<p>Two diagnostic checks should both show an effect near zero:</p>
+<ul>
+  <li><strong>Backdating</strong> (<code>result.backdating</code>): the fit rerun with a pseudo start date, treating the last 30% of the pre-period as a pseudo study period. On by default.</li>
+  <li><strong>Placebo tests</strong> (<code>result.placebo_summary</code>): the analysis rerun with donor geos in place of the treated geos. On for SC/ASC and for SDID/GSDID with one treated geo; otherwise the table is empty, as for this two-geo fit.</li>
+</ul>
+<pre><code class="language-python">analysis.result.backdating.round(2)</code></pre>
+<details class="code-output"><summary>Example output</summary>
+<div class="out-table"><table>
+  <thead>
+    <tr>
+      <th></th>
+      <th>y</th>
+      <th>95% CI (Lower)</th>
+      <th>95% CI (Upper)</th>
+      <th>SE</th>
+      <th>p-value</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <th>Average Effect</th>
+      <td>-0.99</td>
+      <td>-11.68</td>
+      <td>9.70</td>
+      <td>5.18</td>
+      <td>0.85</td>
+    </tr>
+    <tr>
+      <th>Relative Effect</th>
+      <td>-0.00</td>
+      <td>-0.01</td>
+      <td>0.01</td>
+      <td>0.01</td>
+      <td>0.85</td>
+    </tr>
+  </tbody>
+</table></div>
+</details>
+<p>Here the backdated effect is about -1.0 conversions per geo per day, with an interval that covers zero. If either check shows a significant effect, the donor geos don't track the treated geos well enough, and the main result shouldn't be trusted. With jackknife inference, <code>result.loo_effects</code> gives the effect with each geo left out in turn (only donor geos when there is one treated series), showing how much a single geo influences the estimate.</p>
+
+<h2>Errors and statuses</h2>
+<ul>
+  <li>Invalid input raises <code>ValueError</code> or <code>TypeError</code>, or <code>ZoneInfoNotFoundError</code> for an unknown timezone: empty or overlapping arms, panel geos that don't match the arms, a missing geo-day without <code>zero_fill</code>, mixed geo levels without <code>allow_mixed_levels</code>, or an exposed list that differs from the saved arm.</li>
+  <li>A point fit that fails numerically, such as a solver that doesn't converge, returns <code>status="fit_failed"</code> with <code>result=None</code>. Other exceptions propagate.</li>
+  <li>An unavailable interval, relative effect or MDE doesn't invalidate an available level effect.</li>
+  <li>Warnings don't stop an analysis. Each validity warning is also kept in <code>analysis.validity_warnings</code>.</li>
+</ul>
+<p><code>analysis.to_json()</code> gives a reason for every unavailable result value, and <code>result.inference_table</code> records each inference method requested and why it failed. <a href="troubleshooting.html">Troubleshooting</a> lists the common errors and warnings and what to do about each.</p>
+
+<h2>Model selection</h2>
+<p>Model selection runs at analysis. With <code>selection</code> set, or with neither <code>selection</code> nor <code>estimator</code> passed and no estimator chosen at design, <code>analyze_geo_study</code> chooses the estimator by cross-validated prediction error on the pre-period days and fits the selected estimator:</p>
+<table>
+  <tr><th><code>selection</code></th><th>Default</th><th>Behavior</th></tr>
+  <tr><td><code>None</code></td><td>Yes</td><td>Use <code>estimator</code> when passed, otherwise one chosen at design, otherwise choose by rolling-origin prediction error</td></tr>
+  <tr><td><code>"rolling_origin"</code></td><td>No</td><td>Choose by <a href="selection-rolling.html">rolling-origin</a> prediction error</td></tr>
+  <tr><td><code>"full_fission"</code></td><td>No</td><td>Choose by <a href="selection-fission.html">full Poisson-fission</a> prediction error</td></tr>
+</table>
+<ul>
+  <li>An explicit aggregation saved at design applies to both scoring and fitting. The candidates are all eight estimators for one treated series, and SDID and GSDID, with and without time weights, for two or more.</li>
+  <li><code>analysis.estimator_source</code> reads <code>"selected"</code>, <code>analysis.selection</code> holds each candidate's score and any failure, and the summary lists them. Where that departs from the saved specification it warns, since a design's MDE describes the saved one. Without <code>selection</code> passed, the change of estimator doesn't warn: a note in <code>analysis.validity_warnings</code> names the selected estimator and the one the design defaulted to, or says none was saved.</li>
+  <li>If no candidate is selected, the analysis fits the saved or default estimator and warns; without <code>selection</code> passed, it only notes this in <code>analysis.validity_warnings</code>.</li>
+  <li><code>selection</code> can't be combined with <code>estimator</code>. A design doesn't select: its MDE windows reuse the training days, so an estimator chosen on them would make the MDE optimistic.</li>
+  <li>Choose the procedure before looking at the result, and report it with the result. Prediction accuracy doesn't show that the intervals are calibrated, and the interval doesn't account for the selection step.</li>
+</ul>
+<p>See <a href="model-selection.html">Model selection</a> for how each objective works.</p>
+
+<h2>Power and MDE</h2>
+<p>Power and the minimum detectable effect (MDE) come from the design step, before the study. {{project}} computes the MDE at 80% power (<code>target_power</code>) on up to 4 consecutive historical windows of <code>test_periods</code> days with no effect (<code>mde_windows</code>, fewer when the history is short), with an interval at the design's confidence level. With 2 or more windows the standard error can also grow with the effect (not with a placebo standard error, or with one treated series from one geo or several averaged or summed). When it grows and power never reaches the target, the MDE is unreachable and the design reports the peak power instead. It uses the same confidence level and inference as the analysis. With no estimator set, it uses {{project}}'s default estimator, while the analysis chooses one by rolling-origin cross-validation. A low MDE doesn't by itself make a design valid.</p>
+<p>In {{package}}, read them from <code>GeoDesignResult.detectability</code>. This evaluates the example's holdout with 56 training days and an MDE on 4 consecutive 14-day windows ending Nov 16, 2030.</p>
+<pre><code class="language-python">from {{package}} import GeoDesignConfig, design_geo_study
+
+design = design_geo_study(
+    GeoDesignConfig(
+        panel=panel.query('date <= "2030-11-16"'),
+        **COLUMNS,
+        intervention=Intervention.GO_DARK,
+        holdout_geos=["com-2001", "com-2002"],
+        training_periods=56,
+        test_periods=14,
+        effect_sizes=[0.02, 0.05],
+        effect_scale="relative",
+    )
+)
+d = design.detectability
+lo, hi = d.relative_mde_interval
+print(f"{d.relative_mde:.2%} (95% interval {lo:.2%} to {hi:.2%})")
+print([(effect, round(power, 2)) for effect, power in d.power_curve])</code></pre>
+<details class="code-output"><summary>Example output</summary>
+<div class="out-stderr"><pre><code>Warning: GeoLift: only 2 holdout geos: with fewer than 6, the multi-window MDE or its power curve may be optimistic.</code></pre></div>
+<pre><code>1.97% (95% interval 1.57% to 2.91%)
+[(0.02, 0.81), (0.05, 1.0)]</code></pre>
+</details>
+<p>The holdout can detect a 1.97% effect with 80% power (95% interval 1.57% to 2.91%); a 2% effect has 81% power. The history holds all four windows. With only two holdout geos, the design warns that the multi-window MDE or its power curve may be optimistic. <code>mde_windows=1</code> gives the one-window MDE instead, 1.47% here. Compare candidate holdouts by running this for each one. <code>detectability.status</code> is <code>"estimated"</code>; <code>"unreachable"</code> when power never reaches <code>target_power</code>, so there is no MDE and the summary reports the peak power; or it says why the MDE is unavailable: <code>"not_evaluated"</code>, <code>"inference_disabled"</code>, <code>"fit_failed"</code>, <code>"no_standard_error"</code> or <code>"inference_unavailable"</code>. <a href="set-up-a-study.html">Set up a study</a> covers designing a holdout.</p>
+<p>Power counts only rejections in the effect's direction, so a two-sided rejection with the wrong sign doesn't count.</p>
+
+<h2>Next step</h2>
+<p><a href="end-to-end.html">End to end</a> shows how this connects to a declared study.</p>

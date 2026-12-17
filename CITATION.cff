@@ -1,0 +1,7 @@
+# Copyright (c) Meta Platforms, Inc. and affiliates.
+cff-version: 1.2.0
+message: "If you use this software, please cite it as below."
+title: "GeoLift"
+version: "1.0.0"
+authors:
+  - name: "Meta Platforms, Inc."

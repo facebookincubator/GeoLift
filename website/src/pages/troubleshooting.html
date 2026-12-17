@@ -1,0 +1,272 @@
+<!-- title: Troubleshooting -->
+<!-- nav_title: Errors and warnings -->
+<!-- description: Errors and warnings from the Study Declaration API and the {{project}} model, what they mean and how to fix them. -->
+
+<p>Errors and warnings from declaring or analyzing a study fall into three groups, with the cause and fix for each:</p>
+<ul>
+  <li><a href="#study-declaration-api-errors">Study Declaration API errors</a>: rejections from the API, and the checks {{package}} runs before any call.</li>
+  <li><a href="#model-errors">Model errors</a>: invalid input to <code>analyze_geo_study</code>, analysis statuses and worker processes.</li>
+  <li><a href="#warnings">Warnings</a> from the analysis, the design and changes to a declared study.</li>
+</ul>
+<p>For common questions, see <a href="faq.html">FAQs</a>.</p>
+
+<h2>Study Declaration API errors</h2>
+<p>When the Study Declaration API rejects a create, update or stop, it returns a Graph API error with a <code>code</code>, usually an <code>error_subcode</code>, a message and sometimes <code>error_data</code>. {{project}} raises it as a <a href="#studydeclarationapierror"><code>StudyDeclarationAPIError</code></a>. Every update runs the same checks as a create (the cell rules, both holdout limits and the 180-day limit), so <code>update_geo_study</code> can return the same errors as <code>submit_geo_study</code>. <a href="declaration-api.html">Study Declaration API</a> gives the full rules.</p>
+
+<h3>Validation errors</h3>
+<p>The API's validation errors for a {{project}} study return <code>error.code</code> 100 with one of these subcodes, except a holdout too large for one study, which returns code 105 with no subcode:</p>
+<table>
+  <tr><th>Subcode</th><th>Cause</th><th>Fix</th></tr>
+  <tr><td>1840251</td><td>The cell has no holdout geos.</td><td>Send a non-empty <code>exclusion_geo</code> on the cell.</td></tr>
+  <tr><td>1840252</td><td>The cell has a user holdout: <code>treatment_percentage</code> or <code>control_percentage</code> is set.</td><td>Don't send either field. A {{project}} cell's holdout is defined by its geos.</td></tr>
+  <tr><td>1840253</td><td>More than one cell.</td><td>Send exactly one cell.</td></tr>
+  <tr><td>1840255</td><td>The API doesn't accept some holdout codes: the geo isn't recognized, or its level isn't enabled. <code>error_data</code> lists them.</td><td>Remove or replace the listed codes. Use only <code>com-</code>, <code>r-</code> and <code>z-1_</code> codes for real Comscore markets, US states and US ZIP codes, at a level the API accepts.</td></tr>
+  <tr><td>1840014</td><td>The cell has no ad account, campaign or ad set.</td><td>Add at least one. {{package}} checks this before it sends anything.</td></tr>
+  <tr><td>code 105</td><td>The holdout has more codes than the API lets one study hold out (5,000 as of December 2026). The API's text, <code>param cells[0][exclusion_geo] has too many elements</code>, names neither the limit nor the cause, so {{package}}'s error reads <code>the holdout is too large for one study</code> with the holdout's size. Under <code>LAUNCH</code> the holdout is every geo that won't see the ads, so a <code>LAUNCH</code> study on ZIP codes can exceed the limit.</td><td>Hold out fewer geos, for example by running the study in a smaller region, or use Comscore markets or states. <code>validate=True</code> checks the size without creating anything.</td></tr>
+  <tr><td>1840267</td><td>More than 5,000 distinct codes for one ad across {{project}} studies whose dates overlap. <code>error_data</code> holds <code>limit</code>, <code>ad_entity_id</code> and <code>conflicting_study_ids</code>. It includes <code>combined_exclusion_count</code> only when you can see every overlapping study; studies you can't see are only counted, in <code>hidden_conflicting_study_count</code>. {{package}}'s hint names the overlapping studies and the limit.</td><td>Remove holdout codes, or move the dates so the studies don't overlap.</td></tr>
+  <tr><td>1840257</td><td>Some ads are in a special ad category: housing, employment, credit, or financial products and services.</td><td>Leave those ads out. A {{project}} study can't cover them.</td></tr>
+  <tr><td>1840001</td><td>Some of this study's ad accounts, campaigns or ad sets are already named in another {{project}} study over these dates. <code>error_data</code> lists the conflicts.</td><td>Leave them out, declare this study at a different level (ad account, campaign or ad set), or move the dates so the studies don't overlap.</td></tr>
+  <tr><td>1840254</td><td>The study isn't at the ad account level. The API returns this only while {{project}} studies are restricted to ad accounts.</td><td>Declare the study on ad accounts rather than campaigns or ad sets.</td></tr>
+  <tr><td>1840012</td><td>A time is in the past: any time on a create, or a time changed to the past on an update.</td><td>Move the time into the future. A running study's new <code>end_time</code> must still be ahead.</td></tr>
+  <tr><td>1840010</td><td><code>start_time</code> is not before <code>end_time</code>.</td><td>Move the end later.</td></tr>
+  <tr><td>1840007</td><td><code>cooldown_start_time</code> is after <code>start_time</code>.</td><td>Send it no later than <code>start_time</code>, or leave it out. {{package}} never sends it; for a study declared with one, keep the start at or after it, or declare a new study.</td></tr>
+  <tr><td>1840009</td><td><code>observation_end_time</code> is before <code>end_time</code>.</td><td>Send it equal to <code>end_time</code>, or leave it out. {{package}} never sends it; for a study declared with one, keep the end at or before it, or declare a new study.</td></tr>
+  <tr><td>1840118</td><td>The holdout window is longer than 180 days. It runs from the earlier of <code>start_time</code> and <code>cooldown_start_time</code> to the later of <code>end_time</code> and <code>observation_end_time</code>.</td><td>Shorten the study. The API checks this on a create and whenever an update makes the window longer.</td></tr>
+</table>
+<p>The <code>StudyDeclarationAPIError</code> message ends with a plain-language hint for each of these except code 105, whose message {{package}} rewrites in plain words instead.</p>
+
+<h3>Other API failures</h3>
+<table>
+  <tr><th>Situation</th><th>What to do</th></tr>
+  <tr><td>Permission error on a create or update</td><td>Check that the token has <code>ads_management</code>, the app has full Marketing API access, and the person or system user behind the token has the Admin or Advertiser role on every ad account in the study. A token without <code>ads_management</code> gets a generic invalid-request error that doesn't name the missing permission. Changing or stopping a study later needs that access to every ad account already in it, and permission to edit the study, for example as its creator or an admin of its business. <a href="install.html">Install</a> covers the setup.</td></tr>
+  <tr><td>No response to a create, update or stop (a timeout or dropped connection)</td><td>The change may already have been applied. Before you retry a create, list your business's ad studies so you don't create a duplicate. Before you retry an update, read the study. A stop can't be checked this way, since apps outside Meta can't read a stopped study. {{project}} raises a <code>StudyDeclarationAPIError</code> that says this, with the network error as its <code>__cause__</code>. A validation (<code>validate=True</code>) that gets no response saved nothing, so retry it; {{project}}'s error says so.</td></tr>
+  <tr><td><code>SSLCertVerificationError: ... certificate verify failed: unable to get local issuer certificate</code></td><td>Python can't verify Meta's HTTPS certificate, so the call never reached Meta and nothing was created or changed. {{project}} reports it as a call that got no response, with the certificate error in the message. On macOS with Python from python.org, run <code>Install Certificates.command</code> once, from your version's folder in <code>/Applications</code>, then retry.</td></tr>
+  <tr><td>Rate limited (standard Marketing API throttling)</td><td>Retry with backoff.</td></tr>
+  <tr><td>"An unknown error has occurred" (code 1 or 2)</td><td>Retry with backoff.</td></tr>
+  <tr><td>A study reads as missing (code 100, subcode 33)</td><td>Apps outside Meta can't read a study that was stopped or turned off, so it reads as missing. Otherwise, check the study ID and that the token can read the study. The error's hint says this. After a stop, keep the settings <code>stop_geo_study</code> returned.</td></tr>
+  <tr><td>An update was applied, but reading it back failed</td><td>The error says so. Once the study reads again, run <code>reconcile_settings(settings, read_geo_study(...))</code> for settings that match the stored study.</td></tr>
+  <tr><td>Reading the study to check the settings failed</td><td>The error gives the cause. A study stopped outside {{project}} reads as missing: leave out <code>connection</code> and record the stop with <code>dataclasses.replace(settings, end_time=stopped_at)</code>.</td></tr>
+</table>
+
+<h3>StudyDeclarationAPIError</h3>
+<p>Every failed call to the Study Declaration API raises <code>{{package}}.StudyDeclarationAPIError</code>, a subclass of <code>RuntimeError</code>. It also covers a response {{project}} can't use, such as a create that returns no study ID or a validation that doesn't return success, and a call that gets no response. It carries:</p>
+<table class="params">
+  <tr><th>Attribute</th><th>Meaning</th></tr>
+  <tr><td>message</td><td>The Graph API error message, or what was wrong.</td></tr>
+  <tr><td>code</td><td>The Graph API error code, when given.</td></tr>
+  <tr><td>error_subcode</td><td>The error subcode, when given.</td></tr>
+  <tr><td>fbtrace_id</td><td>The call's trace ID, when given. Include it when you report the error; see <a href="faq.html#where-do-i-get-support">Where do I get support?</a></td></tr>
+  <tr><td>error_data</td><td>The Graph API <code>error_data</code> as sent, such as the rejected geo codes or the ads already in another study. The message shows its first 500 characters.</td></tr>
+  <tr><td>hint</td><td>What went wrong and what to do, in plain words, for a known {{project}} subcode or a study that reads as missing; <code>None</code> otherwise.</td></tr>
+</table>
+<p>The error's text is the message, then the code, subcode and trace ID in parentheses, then any <code>error_data</code>, with the hint on its own last line. When the API rejects a submit, update, stop or validation, the text starts with <code>Submit failed:</code>, <code>Update failed:</code>, <code>Stop failed:</code> or <code>Validation failed:</code>. A rejected submit reads:</p>
+<pre><code class="language-text">Submit failed: <the API's message> (code 100, error_subcode 1840001, fbtrace_id <trace ID>); error_data: <the ads already in another study>
+Some of these ads are already in another study over these dates; leave them out or move the dates.</code></pre>
+<p>Catch it around a call to the API. This setup, which the checks below also use, puts <code>validate=True</code> in <code>SUBMIT</code>:</p>
+<pre><code class="language-python">from dataclasses import replace
+from datetime import datetime
+from zoneinfo import ZoneInfo
+
+from {{package}} import (
+    Connection,
+    Intervention,
+    SavedSettings,
+    StudyDeclarationAPIError,
+    SubmitArgs,
+    submit_geo_study,
+)
+
+CONNECTION = Connection(access_token="<ACCESS_TOKEN>")
+SUBMIT = SubmitArgs(
+    **CONNECTION,
+    business_id="1234567890123456",  # placeholder: your business ID
+    name="{{project}} walkthrough",
+    cell_name="Geo holdout",
+    adaccounts=["1234567890"],  # placeholder: your ad account IDs
+    validate=True,  # the API checks the study and saves nothing; remove to declare it
+)
+PACIFIC = ZoneInfo("America/Los_Angeles")
+START = datetime(2030, 12, 16, tzinfo=PACIFIC)  # midnight Pacific
+END = datetime(2030, 12, 30, tzinfo=PACIFIC)  # midnight Pacific, exclusive
+
+planned = SavedSettings.from_holdout(
+    holdout_geos=["com-2001", "com-2002"],
+    start_time=START,
+    end_time=END,
+    intervention=Intervention.GO_DARK,
+)</code></pre>
+<p>With your own IDs and token in <code>SUBMIT</code>, wrap the call. With <code>validate=True</code>, the API runs every check a real request runs and saves nothing, so a request it would reject raises the same error without creating a study:</p>
+<!-- norun -->
+<pre><code class="language-python">try:
+    settings = submit_geo_study(planned, **SUBMIT)
+except StudyDeclarationAPIError as e:
+    print(e.code, e.error_subcode, e.fbtrace_id)
+    print(e.error_data)
+    print(e.hint)
+    raise</code></pre>
+
+<h3>Checks before any call</h3>
+<p>{{package}} raises <code>ValueError</code> or <code>TypeError</code>, before it sends anything, for errors it can identify without calling the API. This block tries four requests, each starting from <code>planned</code> and passing <code>validate=True</code>, so none can create a study:</p>
+<pre><code class="language-python">from collections.abc import Callable
+
+
+def check(label: str, make: Callable[[], object]) -> None:
+    try:
+        make()
+        print(f"accepted  {label}")
+    except (ValueError, TypeError) as e:
+        print(f"rejected  {label}: {e}")
+
+
+def submit(settings: SavedSettings = planned, **changes: object) -> None:
+    submit_geo_study(
+        settings, **{**SUBMIT, "validate": True, "verbose": False, **changes}
+    )
+
+
+past = datetime(2020, 1, 1, tzinfo=PACIFIC)
+check("start in the past", lambda: submit(replace(planned, start_time=past)))
+check("malformed code", lambda: submit(replace(planned, holdout_geos=["2001"])))
+check("repeated code", lambda: submit(replace(planned, holdout_geos=["com-2001"] * 2)))
+check("no ad entity", lambda: submit(adaccounts=[]))</code></pre>
+<p>All four are rejected:</p>
+<pre><code class="language-text">rejected  start in the past: GeoLift: `start_time` 2020-01-01 00:00:00-08:00 must be in the future to declare the study; now is <the current UTC time>.
+rejected  malformed code: GeoLift: 1 holdout codes are malformed, e.g. ['2001']; known prefixes are ['com-', 'r-', 'z-1_'].
+rejected  repeated code: GeoLift: `holdout_geos` repeats ['com-2001'].
+rejected  no ad entity: GeoLift: the cell needs at least one ad account, campaign or ad set.</code></pre>
+<p>A repeated code is rejected as soon as the settings are built; the others when the study is submitted. {{package}} also rejects these before it sends a change:</p>
+<ul>
+  <li>Times that are timezone-naive, not in whole seconds, or with the end not after the start.</li>
+  <li>An ad entity list passed as a bare string (<code>TypeError</code>), an empty <code>business_id</code> or <code>access_token</code>, or an <code>api_version</code> not formatted like <code>"v26.0"</code>.</li>
+  <li>Settings that already hold a study ID: <code>submit_geo_study</code> won't declare them again.</li>
+  <li>An update with no study ID, with nothing to change, or with a new <code>start_time</code> or <code>end_time</code> that isn't in the future. <code>update_geo_study</code> reads the study first, and also refuses to move the end of a study that has ended or was canceled, since the days after it had no holdout; declare a new study instead.</li>
+</ul>
+<p>{{package}} leaves the API's own rules, such as which geo levels and how many codes a study may use, to the API, which reports a violated rule as one of the <a href="#validation-errors">validation errors</a> above.</p>
+
+<h2>Model errors</h2>
+
+<h3>Input errors</h3>
+<p>Invalid input to <code>analyze_geo_study</code> raises before any fit: <code>ValueError</code> or <code>TypeError</code>, or <code>zoneinfo.ZoneInfoNotFoundError</code> for an unknown timezone. It is never returned as a status. <a href="analyze-results.html">Analyze results</a> gives the panel requirements. The common errors:</p>
+<table class="msg-table">
+  <tr><th>Error starts with</th><th>Cause</th><th>Fix</th></tr>
+  <tr><td>panel is missing N (unit, date) cell(s)</td><td>A geo-day is missing for some geos.</td><td>Add the rows, or pass <code>zero_fill=True</code> if a missing row is a true zero. The count filled is in <code>zero_filled_cells</code>.</td></tr>
+  <tr><td>N days are absent for every geo</td><td>A day is missing for every geo. This raises even with <code>zero_fill=True</code>.</td><td>Add the missing days.</td></tr>
+  <tr><td>df has N duplicate (unit, date) row(s)</td><td>The panel repeats a geo-day.</td><td>Aggregate to one row per geo and day.</td></tr>
+  <tr><td>the panel's geos must match the study's exactly</td><td>The panel lacks some study geos, or has geos outside an explicit exposed arm.</td><td>Add the missing geos, or pass the right <code>exposed</code> arm.</td></tr>
+  <tr><td>the settings record the exposed arm ...</td><td>An explicit <code>exposed</code> list differs from the arm the settings saved.</td><td>Pass <code>ALL_OTHER_GEOS</code>, or set <code>exposed_geos=None</code> on the settings.</td></tr>
+  <tr><td>the study's geo IDs mix the levels ...</td><td>The geos mix Comscore markets, states or ZIP codes, whose areas can overlap.</td><td>Use one level per study, or pass <code>allow_mixed_levels=True</code> to analyze anyway, with a warning.</td></tr>
+  <tr><td>`exposed` must be geo IDs or ALL_OTHER_GEOS</td><td><code>exposed</code> is a bare string (<code>TypeError</code>).</td><td>Pass a list of geo IDs, or <code>ALL_OTHER_GEOS</code>.</td></tr>
+  <tr><td>No time zone found with key ...</td><td><code>timezone</code> isn't a known IANA name (<code>ZoneInfoNotFoundError</code>).</td><td>Use a name such as <code>"America/New_York"</code>.</td></tr>
+</table>
+<p>This block tries four of them on the simulated panel that ships with {{project}}, reusing <code>check</code> and <code>planned</code> from above:</p>
+<pre><code class="language-python">from zoneinfo import ZoneInfoNotFoundError
+
+from {{package}} import ALL_OTHER_GEOS, Columns, analyze_geo_study
+from {{package}}.datasets import simulate_lift, simulated_example_panel
+
+COLUMNS = Columns(outcome_var="conversions", geo_var="geo", date_var="date")
+panel = simulated_example_panel()
+observed = simulate_lift(panel, planned.holdout_geos, "2030-12-16", lift=-0.10)
+
+
+def analyze(data=observed, **changes):
+    return analyze_geo_study(
+        data, planned, **{"exposed": ALL_OTHER_GEOS, **COLUMNS, **changes}
+    )
+
+
+gap = (observed["geo"] == "com-2003") & (observed["date"] == "2030-10-01")
+check("missing geo-day", lambda: analyze(observed[~gap]))
+check("day missing for every geo", lambda: analyze(observed[observed["date"] != "2030-10-01"]))
+check("exposed as a string", lambda: analyze(exposed="com-2003"))
+try:
+    analyze(timezone="America/Nowhere")
+except ZoneInfoNotFoundError as e:
+    print(f"rejected  unknown timezone: {e}")</code></pre>
+<p>All four raise before any fit starts:</p>
+<pre><code class="language-text">rejected  missing geo-day: GeoLift: panel is missing 1 (unit, date) cell(s), e.g. [('com-2003', Timestamp('2030-10-01 00:00:00'))]. Add the rows, or pass zero_fill=True if an absent row means a zero conversions.
+rejected  day missing for every geo: GeoLift: 1 days are absent for every geo, e.g. ['2030-10-01'].
+rejected  exposed as a string: GeoLift: `exposed` must be geo IDs or ALL_OTHER_GEOS; got 'com-2003'.
+rejected  unknown timezone: 'No time zone found with key America/Nowhere'</code></pre>
+
+<h3>Analysis statuses</h3>
+<p>A numerical failure in the fit doesn't raise, and neither does missing inference. <code>analyze_geo_study</code> returns a <code>GeoAnalysis</code> whose <code>status</code> and <code>reason</code> say what happened:</p>
+<table>
+  <tr><th>status</th><th>Meaning</th><th>result</th></tr>
+  <tr><td><code>"succeeded"</code></td><td>The fit and its interval are available.</td><td>The <code>FitResult</code></td></tr>
+  <tr><td><code>"inference_unavailable"</code></td><td>The point fit succeeded, but no inference method produced the interval. <code>reason</code> says why.</td><td>The <code>FitResult</code>, with the effect but no interval</td></tr>
+  <tr><td><code>"inference_disabled"</code></td><td>The saved specification or the call sets <code>inference=[]</code>, so inference is off intentionally. That isn't a failure.</td><td>The <code>FitResult</code>, with the effect but no interval</td></tr>
+  <tr><td><code>"fit_failed"</code></td><td>The fit raised a numerical error (<code>{{package}}.scmtools.NumericalError</code>), for example a solver that didn't converge. <code>reason</code> holds the error.</td><td><code>None</code></td></tr>
+</table>
+<ul>
+  <li>Any other exception from the fit propagates.</li>
+  <li>When an inference method fails or doesn't fit the data's shape, it is dropped with a warning and the next valid method supplies the headline interval. The point estimate is kept even if every inference method fails.</li>
+  <li>An unavailable interval, relative effect or MDE doesn't invalidate an available level effect.</li>
+  <li><code>analysis.to_json()</code> gives the reason for every unavailable headline value, under <code>"unavailable"</code>. <code>analysis.result.inference_table</code> lists each requested inference engine with its status and failure reason.</li>
+  <li><code>analysis.plot()</code> raises <code>ValueError</code> when the fit failed, since there is no fit to plot.</li>
+</ul>
+<p>Designs report their own statuses: <code>GeoDesignResult.assignment_status</code> is <code>assigned</code>, <code>insufficient_history</code>, <code>infeasible</code> or <code>search_failed</code>, and <code>detectability.status</code> is <code>estimated</code>, <code>unreachable</code>, <code>not_evaluated</code>, <code>inference_disabled</code>, <code>fit_failed</code>, <code>no_standard_error</code> or <code>inference_unavailable</code>. An unavailable MDE never withdraws an assignment. See the <a href="api-reference.html#status-values">design and analysis reference</a>.</p>
+
+<h3>Worker processes</h3>
+<p>The estimator engine can run inference refits in worker processes. Each worker starts by importing your script again, so code at the top level of a script runs again in every worker. In a script, keep the code under <code>if __name__ == "__main__":</code>:</p>
+<!-- norun -->
+<pre><code class="language-python">import pandas as pd
+
+from {{package}} import ALL_OTHER_GEOS, SavedSettings, analyze_geo_study
+
+
+def main() -> None:
+    panel = pd.read_csv("conversions_by_geo_day.csv", parse_dates=["date"])
+    settings = SavedSettings.load("study_settings.json")
+    analysis = analyze_geo_study(
+        panel,
+        settings,
+        exposed=ALL_OTHER_GEOS,
+        outcome_var="conversions",
+        geo_var="geo",
+        date_var="date",
+    )
+    print(analysis)
+
+
+if __name__ == "__main__":
+    main()</code></pre>
+<p>Without the guard, a real <code>submit_geo_study</code>, <code>update_geo_study</code> or <code>stop_geo_study</code> that runs in a worker raises <code>RuntimeError</code> and sends nothing, so a script can't declare or change a study once per worker. A validation (<code>validate=True</code>) saves nothing, so it may run in a worker. Notebook cells aren't re-run, so notebooks don't need the guard.</p>
+
+<h2>Warnings</h2>
+<p>Warnings don't stop an analysis. A warning or error from a {{project}} call starts with <code>GeoLift: </code>, so it shows as <code>Warning: GeoLift: ...</code>; warnings from other packages, such as numpy or pandas, show unchanged. <code>GeoAnalysis.validity_warnings</code> keeps the text, without the tag, of every {{project}} and engine warning the analysis raised, including each analysis warning below (other warnings from the fit still show but aren't kept); the design warnings are kept in <code>GeoDesignResult.validity_warnings</code>. <code>GeoAnalysis.validity_warnings</code> also keeps notes that don't warn, such as the estimator rolling-origin cross-validation chose. The common ones:</p>
+<table class="msg-table">
+  <tr><th>Warning starts with</th><th>What it means</th><th>What to do</th></tr>
+  <tr><td>The treated pre-period average of ... differs from the donor average ... by more than 2x</td><td>The treated geos (the holdout under <code>GO_DARK</code>) and the donors are on very different scales, so the counterfactual relies on extrapolation.</td><td>Pick holdout geos closer in size to the rest, keep large geos out of the holdout with <code>max_geo_share</code>, or keep very large geos out with <code>excluded_geos</code>.</td></tr>
+  <tr><td>`ALL_OTHER_GEOS` analyzes the saved exposed arm, so N panel geos outside the saved arms were dropped</td><td>The design left those geos out (excluded, or no training volume), so the analysis keeps them out too.</td><td>Nothing, if intended. To analyze every panel geo, set <code>exposed_geos=None</code> on the settings.</td></tr>
+  <tr><td>geos [...] switched arms after the study started, so they are left out of the analysis</td><td>The holdout changed after the start, so those geos are in neither arm.</td><td>Check them, and remove any that changed before the start from <code>switched_geos</code>.</td></tr>
+  <tr><td>the study's geo IDs mix the levels [...]</td><td>The geos mix Comscore markets, states or ZIP codes, whose areas can overlap. Building settings, submitting and updating warn early.</td><td>Use one level per study. Analysis raises on a mix unless <code>allow_mixed_levels=True</code>.</td></tr>
+  <tr><td>the panel ends on ..., before the declared end day ...</td><td>The outcome data stop before the study ends, so the analysis covers fewer days and <code>panel_complete</code> is <code>False</code>.</td><td>Rerun once the panel covers the whole study.</td></tr>
+  <tr><td>N training days are short for the M-day test window (design)</td><td>The design has little history for the test window it reserves.</td><td>Use at least twice as many training days as test days.</td></tr>
+  <tr><td>the history holds N of the M MDE windows (design)</td><td>The panel is too short for every MDE window requested, so the MDE uses fewer, or falls back to one fit.</td><td>Give the design a longer history, or set a lower <code>mde_windows</code>.</td></tr>
+  <tr><td>only N holdout geos (exposed geos under <code>LAUNCH</code>): with fewer than 6, ... may be optimistic (design)</td><td>With few holdout geos of uneven size, the standard error grows with the effect, so the multi-window MDE or its power curve may be optimistic.</td><td>Use at least 6 treated geos (the holdout under <code>GO_DARK</code>), or read the MDE as a lower bound.</td></tr>
+  <tr><td>dropped the GO_DARK default max_geo_share=...: the search could not meet it (design)</td><td>No holdout met the default cap of a fifth of <code>holdout_share</code> per geo, so the design ran without it.</td><td>Nothing, if a large geo in the holdout is acceptable. Otherwise set <code>max_geo_share</code> to the largest share you accept (a value you set is never dropped, so the design reports <code>infeasible</code> if no holdout meets it), raise <code>holdout_share</code> (the default cap rises with it), or exclude that geo.</td></tr>
+  <tr><td>'&lt;engine&gt;' inference is not valid for ..., or '&lt;engine&gt;' inference failed ...</td><td>The requested inference couldn't run on this panel; the next method supplies the interval. The engine also prints this notice, even with <code>verbose=False</code>.</td><td>See <code>analysis.result.inference_table</code> for the reason.</td></tr>
+</table>
+<p>For example, a panel that stops three days before the declared end still gets an analysis, with a warning:</p>
+<pre><code class="language-python">analysis = analyze(observed[observed["date"] <= "2030-12-26"])
+print("fit and interval available:", analysis.status == "succeeded")
+print("panel complete:", analysis.panel_complete)
+for warning in analysis.validity_warnings:
+    print(warning)</code></pre>
+<pre><code class="language-text">fit and interval available: True
+panel complete: False
+the panel ends on 2030-12-26, before the declared end day 2030-12-29 in America/Los_Angeles; the post-period runs through the panel's last day.
+no estimator was saved, so rolling-origin cross-validation chose GSDID_noTW; pass `estimator=` to fit one estimator instead.</code></pre>
+
+<h3>Declaration warnings</h3>
+<p>{{project}} warns, rather than refuses, when a change to a declared study weakens its analysis:</p>
+<table class="msg-table">
+  <tr><th>Warning starts with</th><th>What it means</th><th>What to do</th></tr>
+  <tr><td>geos [...] join and [...] leave the holdout on ..., after the study started</td><td>From <code>update_geo_study</code>: the changed geos switch arms mid-study, so the settings record them in <code>switched_geos</code> and the analysis leaves them out.</td><td>Nothing, if intended. Save the returned settings.</td></tr>
+  <tr><td>geos [...] join and [...] leave the holdout before the start</td><td>A design's MDE and power no longer apply to the new holdout.</td><td>Re-run <code>design_geo_study(GeoDesignConfig(holdout_geos=...))</code>.</td></tr>
+  <tr><td>the study now runs ... to ..., shorter than its planned ...</td><td>An earlier end or a later start leaves the study with less power than planned.</td><td>Nothing, if intended.</td></tr>
+  <tr><td>the settings now follow Meta's record of study ...</td><td>From <code>reconcile_settings</code> or <code>update_geo_study</code>: the saved settings differed from the stored study, for example after a change made outside {{project}}. Holdout geos that differ on a study last updated after its start go in <code>switched_geos</code>.</td><td>Save the returned settings. Remove from <code>switched_geos</code> any geo that changed before the start.</td></tr>
+  <tr><td>study ... was last updated ..., after its start</td><td>From <code>SavedSettings.from_study</code>: the stored study holds only the current holdout, so geos that switched arms can't be read from it.</td><td>If the holdout changed after the start, add those geos with <code>dataclasses.replace(settings, switched_geos=...)</code>.</td></tr>
+  <tr><td>the settings for study ... were not checked against Meta's record</td><td>From <code>analyze_geo_study</code> without <code>connection</code>: the settings were analyzed as saved.</td><td>Pass <code>connection=CONNECTION</code> to check them.</td></tr>
+</table>

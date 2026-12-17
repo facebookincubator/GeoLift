@@ -1,0 +1,23 @@
+<!-- title: Synthetic control -->
+<!-- nav_title: Synthetic control (SC) -->
+<!-- description: Build a counterfactual for the test geos from a weighted combination of donor geos whose ads didn't change. After the test starts, the gap between the two is the lift. -->
+<!-- layout: wide -->
+<!-- styles: methods/viz.css -->
+<!-- scripts: methods/d3.min.js, methods/common.js, methods/scenarios.js, methods/sc.js -->
+<div class="mviz"><div id="method-root"></div></div>
+<div class="wide-prose">
+<h2>The model</h2>
+<p>Notation used on every model page: \(Y_t\) is the test-geo outcome in period \(t\) (with several test geos, their average, or their sum when <code>aggregation_method="sum"</code> is set on <code>GeoDesignConfig</code>) and \(Y_{jt}\) the outcome of donor \(j = 1, \ldots, J\). The test starts at \(t_0\), leaving \(T_{\text{pre}}\) periods before it and \(T_{\text{post}}\) after. Stacking the pre-period gives the test-geo vector \(a\) (length \(T_{\text{pre}}\)) and the donor matrix \(B\) (\(T_{\text{pre}} \times J\)), whose column \(x_j\) is donor \(j\)'s pre-period profile.</p>
+
+<h3>Weights</h3>
+<p>Synthetic control finds the convex combination of donors, plus a level offset, that best reproduces the test geos before the test starts:</p>
+<div class="math">\[(\hat\mu, \hat w) = \argmin_{\mu,\, w} \left\lVert a - \mu\mathbf{1} - B w \right\rVert^2 \quad \text{subject to} \quad w_j \ge 0, \ \ \sum_{j=1}^{J} w_j = 1\]</div>
+<p>The constraints keep the weighted combination \(Bw\) inside the convex hull of the donors. It interpolates between real markets and never extrapolates. The intercept \(\mu\) can only shift its level, absorbing a constant level difference. <code>estimator="SC"</code> fits it (<code>fit_intercept=True</code>, the default); <code>"SC_noInt"</code> doesn't.</p>
+<h3>Counterfactual and effect</h3>
+<div class="math">\[\hat Y_t(0) = \hat\mu + \sum_{j=1}^{J} \hat w_j Y_{jt}, \qquad \hat\tau_{\text{SC}} = \frac{1}{T_{\text{post}}} \sum_{t \ge t_0} \left(Y_t - \hat Y_t(0)\right)\]</div>
+<p>The reported lift is the effect relative to the counterfactual, left undefined when the counterfactual's post-period total isn't positive:</p>
+<div class="math">\[\widehat{\text{lift}} = \frac{\sum_{t \ge t_0} \left(Y_t - \hat Y_t(0)\right)}{\sum_{t \ge t_0} \hat Y_t(0)}\]</div>
+<p>The walkthrough above fits the weights without the intercept, as <code>"SC_noInt"</code> does. That makes the convex-hull limit visible. Test geos above every donor can't be reached by any weighted average.</p>
+<p>Uncertainty: the <a href="variance-placebo.html">studentized placebo</a>.</p>
+</div>
+<noscript><p>This page is an interactive walkthrough and needs JavaScript.</p></noscript>

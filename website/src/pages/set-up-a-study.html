@@ -1,0 +1,454 @@
+<!-- title: Set up a study -->
+<!-- description: Design or evaluate a geo holdout, save its settings, declare the study on Meta with submit_geo_study, then read, update or stop it with {{package}}. -->
+
+<p>A geo-lift study holds out a set of geographic markets instead of a set of people. When you declare one, the covered ads aren't delivered in the holdout markets during the study. No additional changes to targeting are required. Setting up a study takes up to five steps; only steps 3 to 5 use the Study Declaration API:</p>
+<div class="flow">
+  <div class="step"><b>1 &middot; Design (optional)</b>Pick a holdout, or evaluate yours, on historical data.</div>
+  <div class="step"><b>2 &middot; Save settings</b>Freeze the holdout, dates and analysis choices.</div>
+  <div class="step"><b>3 &middot; Declare</b>Submit the study to the API.</div>
+  <div class="step"><b>4 &middot; Read back</b>Check the study as the API stores it.</div>
+  <div class="step"><b>5 &middot; Update or stop</b>Change the holdout, start or end, or stop early.</div>
+</div>
+<p>Who chooses the holdout depends on your path. In every path you choose the intervention:</p>
+<table>
+  <tr><th>Path</th><th>Who chooses the holdout</th><th>Settings come from</th></tr>
+  <tr><td><strong>A</strong>: design with {{project}}</td><td>{{project}}, from your historical outcomes and a target holdout share</td><td><code>SavedSettings.from_design</code></td></tr>
+  <tr><td><strong>B</strong>: evaluate your holdout</td><td>You; {{project}} reports its MDE and power</td><td><code>SavedSettings.from_design</code></td></tr>
+  <tr><td><strong>C</strong>: holdout as planned</td><td>You, without a {{project}} design (see the <a href="quickstart.html">Quick start</a>)</td><td><code>SavedSettings.from_holdout</code>, or <code>SavedSettings.from_study</code> for a study that's already declared</td></tr>
+</table>
+<table>
+  <tr><th>Intervention</th><th>What changes at the start</th><th>Treated geos</th></tr>
+  <tr><td><code>Intervention.LAUNCH</code></td><td>A campaign launches in the exposed geos; the holdout never receives it</td><td>The exposed geos</td></tr>
+  <tr><td><code>Intervention.GO_DARK</code></td><td>An already-running campaign stops in the holdout geos</td><td>The holdout geos</td></tr>
+</table>
+<p>Effect signs are never flipped, so an effective campaign gives a positive <code>LAUNCH</code> effect and a negative <code>GO_DARK</code> <a href="analyze-results.html#the-estimand">effect</a>.</p>
+
+<div class="callout note">
+  <p>The Study Declaration API is US-focused in its initial release; see <a href="declaration-api.html">Study Declaration API</a> for the geo codes it accepts. The <a href="analyze-results.html">analysis</a> works for geo experiments in any market, on Meta or off.</p>
+</div>
+
+<h2>Setup</h2>
+<p>The examples use the simulated daily panel that ships with {{project}}: 25 geos, <code>com-2001</code> to <code>com-2025</code>, one row per geo and day from Jul 3 to Dec 29, 2030. The geo codes and IDs are placeholders. The walkthrough notebook that ships with the package, <a href="{{repo_url}}/blob/main/geolift/examples/geolift_walkthrough.ipynb"><code>{{package}}/examples/geolift_walkthrough.ipynb</code></a>, runs the same steps. This block sets up everything the rest of the page uses:</p>
+<pre><code class="language-python">from datetime import datetime, timedelta
+from zoneinfo import ZoneInfo
+
+from {{package}} import (
+    Columns,
+    Connection,
+    GeoDesignConfig,
+    Intervention,
+    SavedSettings,
+    SubmitArgs,
+    design_geo_study,
+    read_geo_study,
+    reconcile_settings,
+    stop_geo_study,
+    submit_geo_study,
+    update_geo_study,
+)
+from {{package}}.datasets import simulated_example_panel
+
+access_token = "<ACCESS_TOKEN>"
+# Never save a real token in code or a notebook. To enter one without pasting it here, uncomment:
+# from getpass import getpass
+# from IPython.display import clear_output
+# access_token = getpass("Access token: ")
+# clear_output()  # clears the prompt and anything shown after it
+CONNECTION = Connection(
+    access_token=access_token,
+    # api_version="v26.0",
+    # timeout=30.0,
+)
+SUBMIT = SubmitArgs(
+    **CONNECTION,
+    business_id="1234567890123456",  # placeholder: your business ID
+    name="{{project}} walkthrough",
+    cell_name="Geo holdout",
+    adaccounts=["1234567890"],  # placeholder: your ad account IDs
+    # campaigns=["<CAMPAIGN_ID>"],
+    # adsets=["<AD_SET_ID>"],
+    validate=True,  # the API checks the study and saves nothing; remove to declare it
+)
+PACIFIC = ZoneInfo("America/Los_Angeles")
+START = datetime(2030, 12, 16, tzinfo=PACIFIC)  # midnight Pacific
+END = datetime(2030, 12, 30, tzinfo=PACIFIC)  # midnight Pacific, exclusive
+COLUMNS = Columns(outcome_var="conversions", geo_var="geo", date_var="date")
+
+panel = simulated_example_panel()
+history = panel.query('date <= "2030-11-16"')
+panel.head()</code></pre>
+<details class="code-output"><summary>Example output</summary>
+<div class="out-table"><table>
+  <thead>
+    <tr>
+      <th></th>
+      <th>geo</th>
+      <th>date</th>
+      <th>conversions</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <th>0</th>
+      <td>com-2001</td>
+      <td>2030-07-03</td>
+      <td>1083.0</td>
+    </tr>
+    <tr>
+      <th>1</th>
+      <td>com-2001</td>
+      <td>2030-07-04</td>
+      <td>1029.0</td>
+    </tr>
+    <tr>
+      <th>2</th>
+      <td>com-2001</td>
+      <td>2030-07-05</td>
+      <td>1057.0</td>
+    </tr>
+    <tr>
+      <th>3</th>
+      <td>com-2001</td>
+      <td>2030-07-06</td>
+      <td>1035.0</td>
+    </tr>
+    <tr>
+      <th>4</th>
+      <td>com-2001</td>
+      <td>2030-07-07</td>
+      <td>1028.0</td>
+    </tr>
+  </tbody>
+</table></div>
+</details>
+<ul>
+  <li><code>CONNECTION</code> holds the access token and API settings that <code>submit_geo_study</code>, <code>read_geo_study</code>, <code>update_geo_study</code> and <code>stop_geo_study</code> all take. The API version defaults to <code>"v26.0"</code> and the timeout to 30 seconds.</li>
+  <li><code>SUBMIT</code> is a <code>SubmitArgs</code>, which can hold any keyword argument of <code>submit_geo_study</code>. Here it sets the connection, the business ID, the study and cell names, the ad accounts the study covers and <code>validate=True</code>, which has the API check a request and save nothing. A study covers ad accounts, campaigns or ad sets (at least one). <code>SUBMIT</code> can also take a <code>description</code>, <code>levels</code> and <code>verbose</code>.</li>
+  <li>The study runs from midnight Pacific on Dec 16 to midnight Pacific on Dec 30, 2030. The end is exclusive, so the last study day is Dec 29.</li>
+  <li><code>history</code> is the panel through Nov 16, 2030, the history the designs in step 1 read.</li>
+</ul>
+
+<h2>1. Optional: design or evaluate the holdout</h2>
+<p>Give <code>GeoDesignConfig</code> your historical daily panel, its columns, the intervention, and the training and test days, plus either a <code>holdout_share</code> ({{project}} picks the holdout) or <code>holdout_geos</code> (your own holdout). None of these have defaults, and at least five geos with training volume must remain after exclusions.</p>
+<p>The design's window ends on the panel's last day, or on <code>evaluation_end_ds</code> when you set it. Its last <code>test_periods</code> days are the test days, and the <code>training_periods</code> days before them choose the geos. The MDE is computed on <code>mde_windows</code> (4 by default) consecutive windows of <code>test_periods</code> days, newest first, assumed to hold no effect. The newest is the test days, and each earlier one ends where the next starts. Here each design reads <code>history</code>, so it chooses the geos on 56 days and computes the MDE on 4 consecutive 14-day windows ending Nov 16, 2030.</p>
+
+<h3>Design the holdout</h3>
+<p>{{project}} fills the holdout to at least 20% of training conversions, holding out no geo with 4% of them or more (a fifth of that target, {{project}}'s <code>GO_DARK</code> default), keeping <code>com-2007</code> exposed. It uses the default estimator, <a href="estimator-gsdid.html">GSDID</a> (<code>"GSDID_noTW"</code> in code), as it holds out several geos, and reports the power to detect 5% and 10% effects:</p>
+<pre><code class="language-python">design_a = design_geo_study(
+    GeoDesignConfig(
+        panel=history,
+        **COLUMNS,
+        intervention=Intervention.GO_DARK,
+        training_periods=56,
+        test_periods=14,
+        holdout_share=0.20,
+        forced_exposed_geos=["com-2007"],
+        effect_sizes=[0.05, 0.10],
+        effect_scale="relative",
+    )
+)
+design_a</code></pre>
+<details class="code-output"><summary>Example output</summary>
+<pre><code>Holdout search  succeeded: found a holdout that meets the constraints
+                (possible outcomes: succeeded, too little history, no feasible holdout,
+                search failed)
+Intervention    GO_DARK
+Holdout geos    7: com-2001, com-2002, com-2004, com-2009, com-2014, com-2017, com-2018
+Donor geos      18: com-2003, com-2005, com-2006, com-2007, com-2008, com-2010,
+                com-2011, com-2012, com-2013, com-2015, com-2016, com-2019, com-2020,
+                com-2021, com-2022, com-2023, com-2024, com-2025
+Holdout share   22.8% of training volume
+Estimator       GSDID_noTW, the default
+                the MDE assumes it; analysis chooses by rolling-origin cross-validation
+Training fit    RMSE 12.94 (1.51% of baseline)
+Test effect     -0.36% on the assumed-null test days
+Donor weights   com-2019 0.141, com-2005 0.101, com-2010 0.098, com-2023 0.079, com-2013 0.073, … and 13 more
+Power analysis  succeeded: MDE 1.55% relative / 13.24 per geo per day · 95% interval 1.26% to 2.21% relative / 10.78 to 18.93 per geo per day · 80% power · 95% two-sided · GSDID_noTW, bootstrap CI, 4 windows
+                (possible outcomes: succeeded, MDE out of reach, not run, fit failed,
+                no standard error, inference failed, inference turned off)
+Power           5.00% relative effect: 100% power · 10.00% relative effect: 100% power</code></pre>
+</details>
+<p>A design as the last line of a cell shows its <code>summary()</code>.</p>
+<ul class="more-list">
+  <li><details class="more"><summary>Geo volume and the realized share</summary><div class="more-body">A geo's volume is its outcome summed over the training days, or its <code>volume_var</code> instead (a budget column splits budget; a column of ones splits geo counts). The holdout is filled one whole geo at a time until it reaches the target, so the realized share can be higher: 22.8% here.</div></details></li>
+  <li><details class="more"><summary>Constraints on which geos are held out</summary><div class="more-body"><code>excluded_geos</code> keeps geos out of both arms. <code>forced_holdout_geos</code> and <code>forced_exposed_geos</code> fix geos in one arm before the search. <code>max_geo_share</code> keeps geos with at least that share of total volume out of the holdout, <code>min_geo_outcome</code> keeps out geos whose training outcome total is below it, and <code>max_geo_outcome</code> those whose total is above it. Under <code>GO_DARK</code> an unset <code>max_geo_share</code> defaults to a fifth of <code>holdout_share</code>; if the search can't meet it, the design reruns without it and warns. A value you set is never dropped, and <code>max_geo_share=1.0</code> designs without the default.</div></details></li>
+  <li><details class="more"><summary>When the holdout search fails</summary><div class="more-body">Failures are reported, not raised: <code>assignment_status</code> is <code>insufficient_history</code>, <code>infeasible</code> (no split meets the constraints) or <code>search_failed</code> (the geo search failed numerically or stopped short of a feasible split), with <code>assignment_reason</code>.</div></details></li>
+  <li><details class="more"><summary>Too few training days</summary><div class="more-body">Fewer training days than twice the test days warns, and the warning is kept in <code>validity_warnings</code>.</div></details></li>
+</ul>
+<p><code>design_a.plot()</code> draws the power curve, where the band is the power interval and the whisker through the MDE dot is the MDE interval, then the MDE by test length:</p>
+<pre><code class="language-python">design_a.plot()</code></pre>
+<details class="code-output" data-figures="2"><summary>Example output, the power curve and the MDE by test length</summary>
+<img src="assets/outputs/set-up-a-study-3-1.png" alt="GSDID_noTW: Power by Effect Size" loading="lazy">
+<img src="assets/outputs/set-up-a-study-3-2.png" alt="GSDID_noTW: Minimum Detectable Effect (MDE) by Test Length" loading="lazy">
+</details>
+
+<h3>Evaluate your holdout</h3>
+<p><code>holdout_geos</code> evaluates exactly that holdout and reports its MDE. Every other geo with training volume, except excluded ones, is exposed. With only 3 holdout geos it also warns that the MDE may be optimistic:</p>
+<pre><code class="language-python">design_b = design_geo_study(
+    GeoDesignConfig(
+        panel=history,
+        **COLUMNS,
+        intervention=Intervention.GO_DARK,
+        training_periods=56,
+        test_periods=14,
+        holdout_geos=["com-2004", "com-2011", "com-2017"],
+    )
+)
+design_b</code></pre>
+<details class="code-output"><summary>Example output</summary>
+<div class="out-stderr"><pre><code>Warning: GeoLift: only 3 holdout geos: with fewer than 6, the multi-window MDE or its power curve may be optimistic.</code></pre></div>
+<pre><code>Holdout search  succeeded: found a holdout that meets the constraints
+                (possible outcomes: succeeded, too little history, no feasible holdout,
+                search failed)
+Intervention    GO_DARK
+Holdout geos    3: com-2004, com-2011, com-2017
+Donor geos      22: com-2001, com-2002, com-2003, com-2005, com-2006, com-2007,
+                com-2008, com-2009, com-2010, com-2012, com-2013, com-2014, com-2015,
+                com-2016, com-2018, com-2019, com-2020, com-2021, com-2022, com-2023,
+                com-2024, com-2025
+Holdout share   10.1% of training volume
+Estimator       GSDID_noTW, the default
+                the MDE assumes it; analysis chooses by rolling-origin cross-validation
+Training fit    RMSE 19.96 (2.24% of baseline)
+Test effect     +0.75% on the assumed-null test days
+Donor weights   com-2007 0.088, com-2016 0.067, com-2006 0.066, com-2018 0.055, com-2013 0.055, … and 17 more
+Power analysis  succeeded: MDE 2.21% relative / 19.76 per geo per day · 95% interval 1.86% to 3.24% relative / 16.56 to 28.95 per geo per day · 80% power · 95% two-sided · GSDID_noTW, bootstrap CI, 4 windows
+                (possible outcomes: succeeded, MDE out of reach, not run, fit failed,
+                no standard error, inference failed, inference turned off)</code></pre>
+</details>
+<p>With <code>holdout_geos</code> there is no search, so leave <code>holdout_share</code>, the forced geos, <code>max_geo_share</code>, <code>min_geo_outcome</code>, <code>max_geo_outcome</code>, <code>min_holdout_geos</code> and the sampling settings (<code>design_method</code> and the rest; see the <a href="api-reference.html#design">design and analysis reference</a>) unset.</p>
+
+<h3>Choose the estimator</h3>
+<p>The design uses <a href="estimator-asc.html">ASC</a> for one treated geo and <a href="estimator-gsdid.html">GSDID</a> for two or more unless you set <code>estimator</code>, and saves that estimator for the analysis. It doesn't choose an estimator by cross-validation. Its MDE windows reuse the training days, so an estimator chosen on those days would make the MDE optimistic. Unless you set <code>estimator</code>, <code>analyze_geo_study</code> chooses one by rolling-origin cross-validation (see <a href="analyze-results.html#model-selection">Model selection</a>); an estimator you set is fitted as saved. The analysis can also fit an estimator other than the saved one.</p>
+
+<h3>Read the MDE and power</h3>
+<p>The MDE is the smallest effect the design would detect at 80% power (<code>target_power</code>). It is computed on <code>mde_windows</code> windows of <code>test_periods</code> days, which are assumed to hold no effect, with an interval at the design's confidence level. With 2 or more windows the standard error can also grow with the effect (not with a <a href="variance-placebo.html">placebo</a> standard error or one treated series: a single geo, or geos averaged or summed into one). It uses the same confidence level and inference as the analysis, so <code>confidence_level</code>, <code>ci_tails</code>, <code>inference</code> and <code>aggregation_method</code> set on <code>GeoDesignConfig</code> apply to both.</p>
+<ul class="more-list">
+  <li><details class="more"><summary>What <code>design.detectability</code> holds</summary><div class="more-body"><code>design.detectability</code> holds the result: <code>relative_mde</code>, the MDE on both scales in <code>mde</code>, its intervals in <code>relative_mde_interval</code> and <code>average_mde_interval</code>, and the power at each of <code>effect_sizes</code> in <code>power_curve</code>, with its band in <code>power_curve_interval</code>. <code>detectability.power(effect_sizes, effect_scale)</code> gives the power at other effects without a refit. <code>effect_scale</code> says whether those effects are relative (a fraction of the counterfactual) or average (outcome units per day).</div></details></li>
+  <li><details class="more"><summary>MDE status values</summary><div class="more-body"><code>detectability.status</code> is <code>estimated</code>, <code>unreachable</code>, <code>not_evaluated</code>, <code>inference_disabled</code>, <code>fit_failed</code>, <code>no_standard_error</code> or <code>inference_unavailable</code>, with a <code>reason</code>. <code>unreachable</code> means power never reaches <code>target_power</code>; the summary then reads <code>MDE out of reach: power peaks at ...</code>. An unavailable MDE never withdraws the assignment.</div></details></li>
+  <li><details class="more"><summary>Windows and when the MDE is optimistic</summary><div class="more-body">The MDE uses up to four windows of <code>test_periods</code> days, newest first (<code>mde_windows=4</code>), and the summary says how many it used. Each window keeps <code>training_periods</code> days before it, so all four need 112 days of history here. A history too short for all four uses the windows that fit and warns. Windows after the first reuse days the holdout was chosen on, so a designed holdout can make the MDE optimistic; nothing warns about this. Separately, when the standard error can grow with the effect and there are fewer than 6 treated geos, the design warns that the MDE may be optimistic, as above. <code>mde_windows=1</code> gives the one-window MDE.</div></details></li>
+  <li><details class="more"><summary>What the MDE intervals assume</summary><div class="more-body">The intervals assume independent windows from one stationary process. On simulated stationary panels, the 95% MDE interval from 2 or more windows covered the true MDE about 87% to 94% of the time, least with 2 windows; the one-window interval's coverage wasn't checked. The intervals don't cover drift between windows or the reuse of the days the holdout was chosen on.</div></details></li>
+  <li><details class="more"><summary>MDE by test length</summary><div class="more-body"><code>design.mde_by_test_periods</code> gives the MDE and its interval at each length in <code>mde_test_periods</code>, by default the weekly lengths below <code>test_periods</code> and <code>test_periods</code> itself (7 and 14 days here). <code>design.plot()</code> draws it after the power curve.</div></details></li>
+</ul>
+<p>A low MDE doesn't by itself make a design valid.</p>
+
+<h2>2. Save the settings</h2>
+<p><code>SavedSettings.from_design</code> turns a design into what the analysis reads: the holdout and exposed geos, the dates, the intervention and the frozen analysis specification, including the estimator and whether it was defaulted. Pass the start and end as timezone-aware datetimes in whole seconds. Save the settings before the study starts.</p>
+<pre><code class="language-python">settings_a = SavedSettings.from_design(design_a, start_time=START, end_time=END)
+settings_b = SavedSettings.from_design(design_b, start_time=START, end_time=END)
+settings_a.save("study_settings.json")  # read back with SavedSettings.load("study_settings.json")
+settings_a</code></pre>
+<details class="code-output"><summary>Example output</summary>
+<pre><code>Intervention   GO_DARK
+Holdout geos   7: com-2001, com-2002, com-2004, com-2009, com-2014, com-2017, com-2018
+Exposed geos   18: com-2003, com-2005, com-2006, com-2007, com-2008, com-2010, com-2011,
+               com-2012, com-2013, com-2015, com-2016, com-2019, com-2020, com-2021,
+               com-2022, com-2023, com-2024, com-2025
+Start / end    2030-12-16 08:00 to 2030-12-30 08:00 UTC (end exclusive)
+Estimator      GSDID_noTW, the default; analysis chooses by rolling-origin cross-validation
+Inference      95% two-sided; bootstrap, CLT interval, 100 draws, seed 0
+Study ID       not submitted</code></pre>
+</details>
+<ul>
+  <li>The settings save the exposed arm too, so geos the design left out, whether excluded or without training volume, stay out of the analysis.</li>
+  <li>The holdout geos and dates are facts that can be corrected later to match the stored study (steps 4 and 5). Don't change the specification after the study starts; <code>update_geo_study</code> and <code>reconcile_settings</code> keep it as saved.</li>
+  <li>Without a design, build the settings with <code>SavedSettings.from_holdout(holdout_geos=..., start_time=..., end_time=..., intervention=...)</code>, as in the <a href="quickstart.html">Quick start</a>. It saves no estimator, so the analysis chooses one by rolling-origin cross-validation. For a study that's already declared, use <code>SavedSettings.from_study</code> (step 4).</li>
+  <li>Building settings warns when the geos mix levels, such as Comscore markets and US states; the analysis then needs <code>allow_mixed_levels=True</code>. Use one level per study.</li>
+</ul>
+
+<h2>3. Declare the study on Meta</h2>
+<p>You need the Marketing API access set up in <a href="install.html#set-up-marketing-api-access">Install</a>: a business ID, the ad account IDs, and an access token with the <code>ads_management</code> permission whose user has the Admin or Advertiser role on every ad account in the study. These functions make the calls:</p>
+<table>
+  <tr><th>Task</th><th>{{project}}</th><th>API call it sends</th></tr>
+  <tr><td>Create</td><td><code>submit_geo_study</code></td><td><code>POST /&lt;BUSINESS_ID&gt;/ad_studies</code></td></tr>
+  <tr><td>Read</td><td><code>read_geo_study</code> (then <code>reconcile_settings</code>, which sends nothing)</td><td><code>GET /&lt;STUDY_ID&gt;</code> and <code>/&lt;STUDY_ID&gt;/cells</code></td></tr>
+  <tr><td>Update</td><td><code>update_geo_study</code></td><td><code>POST /&lt;STUDY_ID&gt;</code></td></tr>
+  <tr><td>Stop early</td><td><code>stop_geo_study</code></td><td><code>DELETE /&lt;STUDY_ID&gt;</code></td></tr>
+</table>
+<p>To declare the designed holdout, submit its settings with <code>SUBMIT</code>. Declaring needs your own IDs and token, so the call is commented out:</p>
+<pre><code class="language-python"># With your own IDs and token in SUBMIT, declare the designed holdout:
+# settings_a = submit_geo_study(settings_a, **SUBMIT)</code></pre>
+<p>The call prints the request's method, URL and parameters as it sends them, with the token redacted and the designed holdout as the cell's <code>exclusion_geo</code>. With <code>validate=True</code> from the setup, the request also carries <code>execution_options</code>. With the setup's placeholder IDs, it reads:</p>
+<pre><code class="language-text">POST https://graph.facebook.com/v26.0/1234567890123456/ad_studies
+{
+  "access_token": "<redacted>",
+  "cells": [
+    {
+      "adaccounts": [
+        "1234567890"
+      ],
+      "exclusion_geo": [
+        "com-2001",
+        "com-2002",
+        "com-2004",
+        "com-2009",
+        "com-2014",
+        "com-2017",
+        "com-2018"
+      ],
+      "name": "Geo holdout"
+    }
+  ],
+  "end_time": 1924848000,
+  "execution_options": [
+    "validate_only"
+  ],
+  "name": "{{project}} walkthrough",
+  "start_time": 1923638400,
+  "type": "GEO_LIFT"
+}</code></pre>
+<p>With <code>validate=True</code>, the API checks the request and saves nothing, and the call returns <code>settings_a</code> unchanged, so its summary still reads <code>not submitted</code>. Without it, the call creates the study and returns the settings with the <code>study_id</code> the API returns.</p>
+<ul>
+  <li>Once the study is created, save the returned settings again with <code>settings_a.save("study_settings.json")</code>. <code>verbose=False</code> prints nothing.</li>
+  <li>Creating the study publishes it: there is no separate draft or publish step. Ads aren't held out before <code>start_time</code>, but a study counts toward the API's overlap and holdout limits for its dates as soon as it exists, so check a request with <code>validate=True</code> rather than by creating a study. A pass means the request was valid when you sent it; a real request can still fail if something changes first, for example another {{project}} study covers the same ads or <code>start_time</code> passes.</li>
+  <li>The start must be in the future and the end after it. Holdout enforcement isn't instant, so schedule <code>start_time</code> with a buffer, or start the analysis a day later with <code>analyze_geo_study(..., treatment_ds=...)</code> (see <a href="declaration-api.html#how-the-holdout-is-applied">How the holdout is applied</a>).</li>
+  <li>A study can run for at most 180 days. A cell holds up to 5,000 holdout codes, and each ad up to 5,000 distinct codes across {{project}} studies whose dates overlap. The API checks these limits, not {{project}}. Under <code>LAUNCH</code> the holdout is every geo that won't see the ads, so a <code>LAUNCH</code> study on ZIP codes can exceed them. {{project}} warns when settings hold out more than 5,000 geos, the limit as of December 2026, and <code>validate=True</code> checks the current limit without creating anything. <a href="declaration-api.html">Study Declaration API</a> gives the cell rules, geo codes and limits.</li>
+  <li>A failed call raises <code>StudyDeclarationAPIError</code> with the API's message, <code>code</code>, <code>error_subcode</code>, <code>fbtrace_id</code> and <code>error_data</code> (such as the rejected geo codes), ending with a plain-language hint for known errors. When the holdout has more codes than the API allows, the message instead reads <code>the holdout is too large for one study</code>, with the holdout's size. Without <code>validate=True</code>, a call that gets no response raises it too, warning that the study may already exist. Check your business's ad studies before retrying. A validation saves nothing, so retry it. See <a href="troubleshooting.html#studydeclarationapierror">Troubleshooting</a>.</li>
+  <li>In a script, keep the code under <code>if __name__ == "__main__":</code>. Inference runs in worker processes that re-run the script, and a real submit, update or stop in a worker raises <code>RuntimeError</code> and sends nothing.</li>
+</ul>
+<p>A study ID, or a read-back that matches (step 4), confirms the declaration was saved, <strong>not that delivery has changed</strong>. After <code>start_time</code>, check delivery by location in your ads reporting: spend and impressions in the held-out geos should fall to near zero. See <a href="faq.html#how-do-i-confirm-the-holdout-is-live">How do I confirm the holdout is live?</a></p>
+
+<h3>Checks before any call</h3>
+<p>{{project}} rejects a request it can identify as invalid before calling the API. This block tries four: a start in the past, a malformed holdout code, a repeated one, and no ad entity. Each starts from fresh settings, since settings that already hold a study ID can't be submitted again, and every call passes <code>validate=True</code>, so none can create a study. All four are rejected before any request is sent:</p>
+<pre><code class="language-python">from collections.abc import Callable
+from dataclasses import replace
+
+planned = SavedSettings.from_design(design_a, start_time=START, end_time=END)
+
+
+def check(label: str, make: Callable[[], object]) -> None:
+    try:
+        make()
+        print(f"accepted  {label}")
+    except (ValueError, TypeError) as e:
+        print(f"rejected  {label}: {e}")
+
+
+def submit(settings: SavedSettings = planned, **changes: object) -> None:
+    submit_geo_study(
+        settings, **{**SUBMIT, "validate": True, "verbose": False, **changes}
+    )
+
+
+past = datetime(2020, 1, 1, tzinfo=PACIFIC)
+check("start in the past", lambda: submit(replace(planned, start_time=past)))
+check("malformed code", lambda: submit(replace(planned, holdout_geos=["2001"])))
+check("repeated code", lambda: submit(replace(planned, holdout_geos=["com-2001"] * 2)))
+check("no ad entity", lambda: submit(adaccounts=[], campaigns=[], adsets=[]))</code></pre>
+<details class="code-output"><summary>Example output</summary>
+<pre><code>rejected  start in the past: GeoLift: `start_time` 2020-01-01 00:00:00-08:00 must be in the future to declare the study; now is ...
+rejected  malformed code: GeoLift: 1 holdout codes are malformed, e.g. ['2001']; known prefixes are ['com-', 'r-', 'z-1_'].
+rejected  repeated code: GeoLift: `holdout_geos` repeats ['com-2001'].
+rejected  no ad entity: GeoLift: the cell needs at least one ad account, campaign or ad set.</code></pre>
+</details>
+<p>Each raises <code>ValueError</code>. The repeated code is caught as soon as the settings are built; the others when the request is built. The API checks its own rules, such as which geo levels it accepts and how many codes a study may use; {{project}} doesn't. <code>levels</code> sets which code formats {{project}} checks (by default Comscore markets, US states and US ZIP codes); it doesn't decide what the API accepts.</p>
+
+<h3>Or declare it with curl</h3>
+<p><code>settings.to_declaration(...).to_payload()</code> gives the POST body. Pass it as <code>params</code> to the Business SDK's <code>Business.create_ad_study</code>, or send each key as a form field with <code>cells</code> as JSON:</p>
+<pre><code class="language-python">payload = planned.to_declaration(
+    name="{{project}} walkthrough", cell_name="Geo holdout", adaccounts=["1234567890"]
+).to_payload()
+payload["cells"]</code></pre>
+<details class="code-output"><summary>Example output</summary>
+<pre><code>[{'name': 'Geo holdout', 'adaccounts': ['1234567890'], 'exclusion_geo': ['com-2001', 'com-2002', 'com-2004', 'com-2009', 'com-2014', 'com-2017', 'com-2018']}]</code></pre>
+</details>
+<div class="callout warning">
+  <p>The POST below creates a real study and schedules changes to ad delivery. Run it only when you intend to run the experiment.</p>
+</div>
+<p>It sends the same fields as {{project}} and holds out one Comscore market on one ad account, with the times as UTC Unix seconds. To check the request first without creating a study, add <code>--data-urlencode 'execution_options=["validate_only"]'</code> to the command; a request that passes returns <code>{"success": true}</code> and no study ID.</p>
+<pre><code class="language-bash"># Set BUSINESS_ID, AD_ACCOUNT_ID, META_API_VERSION, META_ACCESS_TOKEN,
+# START_TIME and END_TIME to your approved values before running.
+CELLS="$(python3 -c 'import json, os; print(json.dumps([{"name":"Geo holdout","adaccounts":[os.environ["AD_ACCOUNT_ID"]],"exclusion_geo":["com-2001"]}]))')"
+curl --silent --show-error --fail-with-body \
+  -H "Authorization: Bearer $META_ACCESS_TOKEN" \
+  --data-urlencode "name=My {{project}} study" \
+  --data-urlencode "type=GEO_LIFT" \
+  --data-urlencode "start_time=$START_TIME" \
+  --data-urlencode "end_time=$END_TIME" \
+  --data-urlencode "cells=$CELLS" \
+  "https://graph.facebook.com/$META_API_VERSION/$BUSINESS_ID/ad_studies"</code></pre>
+<p>Save the returned study ID, then set <code>STUDY_ID</code> to read back the saved holdout:</p>
+<pre><code class="language-bash">curl --silent --show-error --fail-with-body \
+  -H "Authorization: Bearer $META_ACCESS_TOKEN" \
+  "https://graph.facebook.com/$META_API_VERSION/$STUDY_ID/cells?fields=id,name,exclusion_geo"</code></pre>
+<p>Follow <code>paging.next</code> if a read returns paging. The read, update and stop calls are in <a href="declaration-api.html">Study Declaration API</a>.</p>
+
+<h2>4. Read the study back</h2>
+<p><code>read_geo_study</code> reads the stored study and its cell from the API and returns them as a <code>GeoStudy</code>. <code>reconcile_settings</code> then makes the saved holdout geos and dates match the stored study, with a canceled study ending at its <code>canceled_time</code>. It warns on each difference, such as a holdout or end changed outside {{project}}. Until a study is declared, there is nothing to read:</p>
+<pre><code class="language-python">study = None
+if settings_a.study_id is None:
+    print(
+        "No study was declared, so there is none to read. "
+        "Declare one in step 3."
+    )
+else:
+    study = read_geo_study(settings_a.study_id, **CONNECTION)
+    settings_a = reconcile_settings(settings_a, study)
+    settings_a.save("study_settings.json")
+study</code></pre>
+<details class="code-output"><summary>Example output</summary>
+<pre><code>No study was declared, so there is none to read. Declare one in step 3.</code></pre>
+</details>
+<p>A <code>GeoStudy</code> as the last line of a cell shows its summary: the study ID and name, its state, the start and end in UTC, the cancellation when set, the last update, the cell, the holdout geos, and the number of ad entities when the API returns it. <code>study.state()</code> applies this rule at the current time, or at <code>now</code> if you pass one:</p>
+<table>
+  <tr><th>State</th><th>When</th></tr>
+  <tr><td><code>scheduled</code></td><td>Before <code>start_time</code></td></tr>
+  <tr><td><code>running</code></td><td>From <code>start_time</code> until <code>end_time</code></td></tr>
+  <tr><td><code>ended</code></td><td>From <code>end_time</code> on</td></tr>
+  <tr><td><code>canceled</code></td><td>Once <code>canceled_time</code> is set</td></tr>
+</table>
+<p>Apps outside Meta can't read a study that was stopped or turned off: it reads as missing, and the <code>StudyDeclarationAPIError</code> hint says so. Keep the settings <code>stop_geo_study</code> returns (step 5).</p>
+<p>For a study declared outside {{project}}, <code>SavedSettings.from_study</code> builds the settings from the stored study and keeps its ID, so reading and updating work on it. Pass the intervention, since the API doesn't store it:</p>
+<!-- norun -->
+<pre><code class="language-python">study = read_geo_study("<STUDY_ID>", **CONNECTION)
+print(study.state())
+settings = SavedSettings.from_study(study, intervention=Intervention.GO_DARK)
+settings.save("study_settings.json")</code></pre>
+<p>These settings take the <code>from_holdout</code> defaults: no saved estimator and a 95% two-sided interval. The API stores only the current holdout, so if the study was updated after its start, <code>from_study</code> warns: add any geos that switched arms with <code>dataclasses.replace(settings, switched_geos=...)</code>.</p>
+
+<h2>5. Update or stop the study</h2>
+<h3>Update</h3>
+<p><code>update_geo_study</code> changes a submitted study's holdout geos, start, end or any of them. It reads the study, reconciles the settings with it, sends the change, reads the study back and returns settings that match what the API stored. A saved exposed arm moves with the holdout: geos added to the holdout leave it, and geos removed from the holdout join it. With <code>validate=True</code> it reads the study and sends the update with <code>execution_options=["validate_only"]</code>, so the API checks it and changes nothing, and <code>update_geo_study</code> returns the settings reconciled with the study as currently stored. This moves the end two days earlier, to midnight Pacific on Dec 28:</p>
+<pre><code class="language-python">if settings_a.study_id is None:
+    print(
+        "No study was declared, so there is none to update. "
+        "Declare one in step 3."
+    )
+else:
+    settings_a = update_geo_study(
+        settings_a,
+        **CONNECTION,
+        end_time=END - timedelta(days=2),
+    )
+    settings_a.save("study_settings.json")</code></pre>
+<details class="code-output"><summary>Example output</summary>
+<pre><code>No study was declared, so there is none to update. Declare one in step 3.</code></pre>
+</details>
+<p>{{project}} warns, rather than refuses, when a change weakens the analysis:</p>
+<ul>
+  <li>Holdout geos that change after the start switch arms mid-study. The settings record them in <code>switched_geos</code>, and the analysis leaves them out.</li>
+  <li>A holdout change before the start means a design's MDE and power no longer apply; re-run <code>design_geo_study(GeoDesignConfig(holdout_geos=...))</code>.</li>
+  <li>A shorter study, from an earlier end or a later start, loses power.</li>
+</ul>
+<p>Among changes that weaken the analysis, it refuses only to move the start of a study that has started or was canceled, which the API refuses too, and the end of a study that has ended or was canceled, since the days after it had no holdout; declare a new study instead. It also raises <code>ValueError</code> when nothing would change, or when a new <code>start_time</code> or <code>end_time</code> isn't in the future, or the end isn't after the start. The API runs the same checks on every update as on a create, including the holdout limits and the 180-day limit. If an update gets no response, the change may already have been applied. Read the study before retrying. A validation saves nothing, so retry it.</p>
+<p>If you change a study outside {{project}}, run <code>reconcile_settings(settings, read_geo_study(...))</code> to bring the saved settings in line; <code>analyze_geo_study</code> does this itself when you pass <code>connection=CONNECTION</code>. To edit them by hand with <code>dataclasses.replace</code>, pass <code>exposed_geos</code> too for settings built from a design, so no geo is in both arms. If a geo in <code>switched_geos</code> actually changed before the start, remove it.</p>
+
+<h3>Stop early</h3>
+<p><code>stop_geo_study</code> sends <code>DELETE /&lt;STUDY_ID&gt;</code>. This turns the study off, and delivery stops applying its holdout; no cancel reason is needed. Apps outside Meta can't read a stopped study back, so <code>stop_geo_study</code> returns the settings ending at the stop and recording it, and prints <code>STUDY STOPPED</code>. Save them with <code>settings_a.save("study_settings.json")</code>: they are what the analysis reads.</p>
+<!-- norun -->
+<pre><code class="language-python">settings_a = stop_geo_study(settings_a, **CONNECTION)</code></pre>
+<ul>
+  <li><code>stop_geo_study</code> has no <code>validate</code> option, since a <code>DELETE</code> takes no execution options: it prints the request and sends it. Run it only to stop the study.</li>
+  <li>A stop before the start means the study never ran: the settings record the stop, and the analysis refuses them.</li>
+  <li>A stop at or after the saved end prints that the study had already ended and changes nothing to analyze; it only hides the study from apps outside Meta.</li>
+  <li>Without {{project}}, record the stop time as the end in your saved settings, so the analysis ends when the study stopped.</li>
+</ul>
+
+<h2>Next steps</h2>
+<ul>
+  <li><a href="analyze-results.html">Analyze results</a>: when the study ends, analyze it with your own outcome data and the saved settings.</li>
+  <li><a href="end-to-end.html">End to end</a>: the whole path on one simulated study.</li>
+  <li><a href="declaration-api.html">Study Declaration API</a>: each task with {{package}} or over HTTP, with its cell rules, geo codes and limits.</li>
+  <li><a href="troubleshooting.html">Troubleshooting</a>: errors and warnings.</li>
+  <li><a href="faq.html">FAQs</a>: common questions.</li>
+</ul>

@@ -1,0 +1,30 @@
+<!-- title: Models -->
+<!-- description: How {{project}} estimates a lift, sizes its uncertainty and chooses between estimators. Every walkthrough runs live in your browser on the same simulated dataset, using simplified versions of the formulas {{project}} uses; each page notes where it differs. -->
+<!-- layout: wide -->
+<!-- styles: methods/viz.css -->
+<!-- scripts: methods/d3.min.js, methods/common.js, methods/scenarios.js, methods/overview.js -->
+<div class="wide-prose">
+<h2>Point estimators</h2>
+<p>Four ways to build the counterfactual: what the test geos would have done if their ads hadn't changed. The test geos are the treated arm: the holdout in a GO_DARK study, the exposed geos in a LAUNCH study. Each walkthrough builds on the last, so start with synthetic control.</p>
+<p>When no estimator is set, a design assumes ASC for one test geo and GSDID (<code>"GSDID_noTW"</code> in code), which is new in {{project}}, for two or more, and the analysis chooses one by <a href="model-selection.html">rolling-origin cross-validation</a>. To choose one yourself, set <code>estimator</code> on <code>GeoDesignConfig</code> or <code>analyze_geo_study</code>. Arguments these pages name, such as <code>fit_intercept</code>, keep their defaults unless an estimator name such as <code>"SC_noInt"</code> changes one.</p>
+
+</div>
+<div class="mviz"><div id="method-root"></div></div>
+<div class="wide-prose">
+<h2>Variance calculations</h2>
+<p>How {{project}} turns a point estimate into a standard error and confidence interval, and which engine it uses by default.</p>
+</div>
+<div class="mviz"><div class="mv-cards">
+<a class="mv-card" href="variance.html"><span class="tag">Overview</span><h3>Variance calculations</h3><p>The inference engines, how the default is chosen, degrees of freedom and one-sided intervals.</p></a>
+<a class="mv-card" href="variance-placebo.html"><span class="tag">One treated series</span><h3>Studentized placebo</h3><p>Each donor serves in turn as the test geo. Their placebo effects, adjusted for fit quality, set the standard error.</p></a>
+<a class="mv-card" href="variance-bootstrap.html"><span class="tag">SDID, GSDID: 2+ test geos</span><h3>Cluster bootstrap</h3><p>Resample whole geos, refit with the penalties frozen, and use the spread of the refitted effects.</p></a>
+</div></div>
+<div class="wide-prose">
+<h2>Model selection</h2>
+<p>Data-driven ways to choose the estimator at analysis. Rolling origin runs when no estimator is set.</p>
+</div>
+<div class="mviz"><div class="mv-cards">
+<a class="mv-card" href="model-selection.html"><span class="tag">Overview</span><h3>Model selection</h3><p>Rolling-origin and Poisson-fission cross-validation: what each one answers and when to use it.</p></a>
+<a class="mv-card" href="selection-rolling.html"><span class="tag">Any outcome</span><h3>Rolling-origin CV</h3><p>Fit as if the test started earlier and score each estimator on held-out pre-period days.</p></a>
+<a class="mv-card" href="selection-fission.html"><span class="tag">Count outcomes</span><h3>Poisson-fission CV</h3><p>Split each count into independent pieces, train on some and score the rest, over the whole pre-period.</p></a>
+</div></div>

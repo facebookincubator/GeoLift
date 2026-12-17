@@ -1,0 +1,198 @@
+<!-- title: Model selection -->
+<!-- description: Data-driven estimator choice by prediction-error cross-validation at analysis, recorded with the result. -->
+
+<p>No estimator is likely to perform best in every study, and model selection can be hard. We built {{project}} so you can choose one by cross-validation. Each candidate estimator is fitted on part of the pre-period data and scored on its prediction error for the held-out part; the estimator with the lowest error is selected. Two cross-validation schemes are available:</p>
+<ul>
+  <li><a href="selection-rolling.html"><strong>Rolling-origin CV</strong></a> moves the start date back, fold by fold, and scores each estimator's forecasts of the held-out days. It works for any outcome.</li>
+  <li><a href="selection-fission.html"><strong>Poisson-fission CV</strong></a> splits each count into independent Poisson parts, fits on all but one part and scores the held-out part. It requires count outcomes.</li>
+</ul>
+<p>Unless an estimator was chosen at design or is passed at analysis, <code>analyze_geo_study</code> chooses one by rolling-origin cross-validation; pass <code>selection="full_fission"</code> to use Poisson fission instead. Selection runs at analysis and scores the pre-period days only. A design doesn't select: its MDE windows reuse the training days, so an estimator chosen on them would make the MDE optimistic. With no estimator set, its MDE assumes ASC for one treated geo and GSDID (<code>"GSDID_noTW"</code> in code) for two or more.</p>
+<pre><code class="language-python">from datetime import datetime
+from zoneinfo import ZoneInfo
+
+from {{package}} import (
+    ALL_OTHER_GEOS,
+    analyze_geo_study,
+    Columns,
+    design_geo_study,
+    GeoDesignConfig,
+    Intervention,
+    SavedSettings,
+)
+from {{package}}.datasets import simulate_lift, simulated_example_panel
+
+PACIFIC = ZoneInfo("America/Los_Angeles")
+START = datetime(2030, 12, 16, tzinfo=PACIFIC)  # midnight Pacific
+END = datetime(2030, 12, 30, tzinfo=PACIFIC)    # midnight Pacific, exclusive
+COLUMNS = Columns(outcome_var="conversions", geo_var="geo", date_var="date")
+
+panel = simulated_example_panel()
+design_a = design_geo_study(
+    GeoDesignConfig(
+        panel=panel.query('date <= "2030-11-16"'),
+        **COLUMNS,
+        intervention=Intervention.GO_DARK,
+        training_periods=56,
+        test_periods=14,
+        holdout_share=0.20,
+        forced_exposed_geos=["com-2007"],
+    )
+)
+settings_a = SavedSettings.from_design(design_a, start_time=START, end_time=END)
+
+observed = simulate_lift(panel, settings_a.holdout_geos, "2030-12-16", lift=-0.10)
+observed["conversions"] = observed["conversions"].round()  # whole counts, as fission expects
+analysis = analyze_geo_study(
+    observed,
+    settings_a,
+    exposed=ALL_OTHER_GEOS,
+    **COLUMNS,
+    selection="full_fission",  # or "rolling_origin" for outcomes that aren't counts
+)
+analysis</code></pre>
+<p>The design saved GSDID, the default, for its seven holdout geos. The analysis scores the candidates on the pre-period, fits the selected estimator on the study, and its summary names that estimator and lists every candidate's score. Here CV picks the same estimator, so the analysis keeps the bootstrap settings used for the design’s MDE.</p>
+<pre><code class="language-text">Fit                succeeded: fit and interval available
+                   (possible outcomes: succeeded, fit failed, no interval,
+                   inference turned off)
+Estimator          GSDID_noTW, chosen by full_fission cross-validation
+Selection          full_fission mean MSE: GSDID_noTW 28.74 (winner), GSDID 28.92,
+                   SDID_noTW 28.95, SDID 29.03
+Treated            7 holdout geos: com-2001, com-2002, com-2004, com-2009, com-2014,
+                   com-2017, com-2018
+Donors             18 exposed geos: com-2003, com-2005, com-2006, com-2007, com-2008,
+                   com-2010, com-2011, com-2012, com-2013, com-2015, com-2016, com-2019,
+                   com-2020, com-2021, com-2022, com-2023, com-2024, com-2025
+Study days         2030-12-16 to 2030-12-29 (14 days)
+Effect             ATT = -84.7311  95% CI [-99.1641, -70.2980]  (bootstrap, CLT interval)  significant
+Relative effect    -9.97%  95% CI [-11.66%, -8.27%]
+Validity warnings  none</code></pre>
+<ul>
+  <li><code>selection</code> is <code>None</code> (the default), <code>"rolling_origin"</code> or <code>"full_fission"</code>. It can't be combined with <code>estimator</code>.</li>
+  <li>Candidates: all eight variants (SC, ASC, SDID, GSDID, with and without the intercept or time weights) for one treated series after any explicit aggregation, and SDID and GSDID, with and without time weights, for two or more. This holdout has seven geos, so four candidates are compared.</li>
+  <li>Scores use the pre-period days only, before <code>treatment_ds</code>. Rolling origin scores the five 5-day blocks before the start; full fission sets the treated geos' outcomes from the start on aside, splits every other count into five seed-0 pieces and scores every pre-period day. For other settings, use the scmtools call below.</li>
+  <li>A candidate that fails any fold is excluded. Selection minimizes mean squared error, and ties are broken by candidate order. The analysis preserves explicitly saved inference and aggregation. When the estimator changes, it recomputes defaults. Where that departs from the saved specification it warns, since a design's MDE and power describe the saved one; without <code>selection</code>, it only notes it in <code>analysis.validity_warnings</code>.</li>
+</ul>
+<div class="callout key">
+  <p><strong>Prediction accuracy alone doesn't establish interval calibration.</strong> An estimator can predict the pre-period well and still report intervals that are too narrow. Treat cross-validation as evidence about the point estimate, and also check the backdating and placebo diagnostics.</p>
+</div>
+<div class="callout warning">
+  <p>Choose the selection procedure before looking at the post-period result, and report it with the result. Selecting among estimators after seeing their effects invalidates the intervals.</p>
+</div>
+
+<h2>Read the scores</h2>
+<p><code>analysis.selection</code> holds the record: the objective, the selected estimator, and each candidate's mean score and error, in candidate order. <code>analysis.estimator_source</code> reads <code>"selected"</code>:</p>
+<pre><code class="language-python">record = analysis.selection
+print(record["objective"], record["estimator"])
+for c in record["candidates"]:
+    print(c["model"], c["score"], c["error"] or "scored every fold")
+print(analysis.estimator, analysis.estimator_source)</code></pre>
+<pre><code class="language-text">full_fission GSDID_noTW
+SDID 29.034847809975723 scored every fold
+SDID_noTW 28.950548306872953 scored every fold
+GSDID 28.916815714722837 scored every fold
+GSDID_noTW 28.744637073158135 scored every fold
+GSDID_noTW selected</code></pre>
+<p>A failed candidate's score is <code>None</code>, and its <code>error</code> says which fold failed and why. <code>analysis.to_json()</code> keeps the record under <code>analysis.selection</code>.</p>
+
+<h2>Without selection</h2>
+<ul>
+  <li><strong><code>selection=None</code></strong> (the default): the analysis fits <code>estimator</code> if you pass one, and otherwise the estimator set at design. When the design defaulted it (ASC or GSDID), rolling-origin cross-validation chooses instead, with a note in <code>analysis.validity_warnings</code> naming the selected estimator and the default.</li>
+  <li><strong>Settings without a design</strong> (<code>SavedSettings.from_holdout</code> or <code>SavedSettings.from_study</code>) save no estimator. The analysis then chooses by rolling-origin cross-validation, with a note that none was saved, and <code>analysis.estimator_source</code> reads <code>"selected"</code>.</li>
+  <li><strong>No candidate is selected</strong> (every one failed a fold): the analysis fits the saved estimator, or else ASC for one treated geo and GSDID for more, notes it in <code>analysis.validity_warnings</code>, warns if you passed <code>selection</code>, and keeps the reason in <code>analysis.selection["error"]</code>.</li>
+</ul>
+
+<h2>Prediction-error cross-validation</h2>
+<ol>
+  <li><strong>Score.</strong> For each candidate, run the chosen cross-validation objective on the pre-period with inference and diagnostics switched off (prediction only). The score is the mean held-out squared error across folds. If any fold fails, the candidate scores infinity and is excluded.</li>
+  <li><strong>Refit and select.</strong> <code>select_estimator_by_cv</code> refits the finite scorers on the full study, with backdating and the requested inference, from the lowest score up (ties are broken by candidate order), and returns the first that refits, ready to report. A failed refit drops the candidate and the next one is tried; candidates after the selected one are not refit. In <code>analyze_geo_study</code> these refits skip inference, and the analysis then fits the selected estimator with its own. Scores, failures and the selected estimator are all recorded in the result.</li>
+</ol>
+<p>Both objectives score only <strong>pre-period</strong> days, where the true effect is zero. After the start date the gap between observed and predicted outcomes is the effect, not prediction error.</p>
+<table>
+  <tr><th><code>objective</code></th><th>What is held out</th><th>Walkthrough</th></tr>
+  <tr><td><code>"rolling_origin"</code></td><td>Blocks of pre-period days, walking back from the start date; each fold is fitted as if the test had started at the block</td><td><a href="selection-rolling.html">Rolling-origin cross-validation</a></td></tr>
+  <tr><td><code>"full_fission"</code></td><td>Independent noise on every pre-period day, by splitting each count into pieces; meant for count outcomes</td><td><a href="selection-fission.html">Poisson-fission cross-validation</a></td></tr>
+</table>
+
+<h3>Candidates in the scmtools call</h3>
+<table>
+  <tr><th>Name</th><th>Estimator</th><th>With 2+ treated geos</th></tr>
+  <tr><td><code>"SC"</code></td><td><code>SCModel()</code></td><td>Treated geos mean-aggregated</td></tr>
+  <tr><td><code>"SC_noInt"</code></td><td><code>SCModel(fit_intercept=False)</code></td><td>Treated geos mean-aggregated</td></tr>
+  <tr><td><code>"ASC"</code></td><td><code>ASCModel()</code> (penalty by CV)</td><td>Treated geos mean-aggregated</td></tr>
+  <tr><td><code>"ASC_noInt"</code></td><td><code>ASCModel(fit_intercept=False)</code></td><td>Treated geos mean-aggregated</td></tr>
+  <tr><td><code>"SDID"</code></td><td><code>SDIDModel()</code></td><td>Native</td></tr>
+  <tr><td><code>"SDID_noTW"</code></td><td><code>SDIDModel(use_time_weights=False)</code></td><td>Native</td></tr>
+  <tr><td><code>"GSDID"</code></td><td><code>GSDIDModel()</code></td><td>Native</td></tr>
+  <tr><td><code>"GSDID_noTW"</code></td><td><code>GSDIDModel(use_time_weights=False)</code></td><td>Native</td></tr>
+</table>
+<p>By default all eight are candidates when the study has one treated geo, and the SDID family (<code>SDID</code>, <code>SDID_noTW</code>, <code>GSDID</code>, <code>GSDID_noTW</code>) when it has more. <code>analyze_geo_study</code> uses these default sets. In the scmtools call, pass <code>candidates=</code> to change the set, for example to add SC or ASC on a multi-geo study, where they fit the treated geos' mean.</p>
+
+<h3>Advanced: run it on any study with scmtools</h3>
+<p>The scmtools engine exposes the same procedure with its settings, for a <code>StudyConfig</code> you build yourself (see <a href="api-reference.html#advanced-fit-models-directly">Analyze results</a>). Here the study is the simulated panel after the designed holdout went dark:</p>
+<pre><code class="language-python">import logging
+
+from {{package}}.scmtools import StudyConfig
+from {{package}}.scmtools import select_estimator_by_cv
+
+logging.getLogger("{{package}}.scmtools.report").setLevel(logging.WARNING)  # hide the refits' fit reports
+
+study = StudyConfig(
+    panel=observed.assign(treated=observed["geo"].isin(settings_a.holdout_geos).astype(int)),
+    outcome_var="conversions", unit_id_var="geo", date_var="date",
+    treatment_var="treated", treatment_ds="2030-12-16",
+)
+
+sel = select_estimator_by_cv(
+    study,
+    objective="rolling_origin",     # or "full_fission"
+    block_size=7,                   # one-week blocks on a daily panel
+    n_folds=4,
+    confidence_level=0.95,
+)
+
+print(sel.estimator, round(sel.score, 1))
+for c in sel.candidates:                   # every candidate's held-out score
+    print(c.model, round(c.score, 1), c.error or "")
+
+result = sel.model.result()                # full-pre refit of the winner
+print(result.summary())</code></pre>
+<pre><code class="language-text">GSDID 224.2
+SDID 225.9
+SDID_noTW 253.1
+GSDID 224.2
+GSDID_noTW 253.2
+ATT = -84.3940  95% CI [-97.6685, -71.1195]  (bootstrap/clt)  significant</code></pre>
+<p>It raises before any fit when <code>candidates</code> is empty, <code>objective</code> is unknown, <code>block_size</code> is not an int of at least 1 with <code>"rolling_origin"</code>, <code>K</code> is not an int of at least 2 with <code>"full_fission"</code>, or <code>confidence_level</code> is not a number strictly between 0 and 1: <code>TypeError</code> for a wrong type, <code>ValueError</code> for an invalid value. Fold and refit failures are recorded per candidate, not raised.</p>
+
+<h3>Return value</h3>
+<table>
+  <tr><th>Field</th><th>Meaning</th></tr>
+  <tr><td><code>estimator</code></td><td>Selected candidate name, or <code>None</code> if no candidate produced both a finite score and a usable refit.</td></tr>
+  <tr><td><code>objective</code></td><td><code>"rolling_origin"</code> or <code>"full_fission"</code>.</td></tr>
+  <tr><td><code>score</code></td><td>The selected candidate's held-out mean squared error; infinity when none is selected.</td></tr>
+  <tr><td><code>model</code></td><td>The selected candidate's full-pre fitted estimator; call <code>.result()</code> on it. <code>None</code> when none is selected, or after <code>sel.release_models()</code>.</td></tr>
+  <tr><td><code>candidates</code></td><td>A <code>CVScore(model, score, error, fold_mses)</code> for every candidate, in candidate order, including failures.</td></tr>
+  <tr><td><code>error</code></td><td>Why no candidate was selected; empty otherwise.</td></tr>
+</table>
+<p>Scores are mean squared errors on the per-period treated-geo average, in squared outcome units. Compare them across candidates within one call, not across studies or objectives.</p>
+
+
+<h2>Which should I use?</h2>
+<ul>
+  <li><strong>Most studies:</strong> leave the estimator unset, so the analysis chooses by rolling origin, and read the selected estimator's diagnostics.</li>
+  <li><strong>Count outcomes with a short pre-period:</strong> pass <code>selection="full_fission"</code> at analysis.</li>
+</ul>
+
+<h2>FAQs</h2>
+<h3>Does the selected estimator's interval account for the selection step?</h3>
+<p>No: the reported interval is the selected estimator's ordinary interval. Select on pre-period information only, and decide the procedure before the study starts.</p>
+<h3>Why did a candidate fail?</h3>
+<p>Each candidate score carries an <code>error</code> string naming the fold that failed and why. Common causes are a fit that fails on a short fold, too few pre-period days to cut any fold (<code>"no usable fold"</code>), or a failed full-pre refit. A failed candidate is recorded, not raised, so the remaining candidates remain eligible. Fission rounds non-count outcomes with a warning instead of failing.</p>
+<h3>Can I add my own model to the candidate set?</h3>
+<p>No. Cross-validation takes the named candidates: <code>SC</code>, <code>SC_noInt</code>, <code>ASC</code>, <code>ASC_noInt</code>, <code>SDID</code>, <code>SDID_noTW</code>, <code>GSDID</code> and <code>GSDID_noTW</code>. <code>analyze_geo_study</code> uses the default set for the treated-geo count; the scmtools call takes <code>candidates=</code> to change it.</p>
+
+<h2>References</h2>
+<ul>
+  <li>Tashman, L. J. (2000). Out-of-sample tests of forecasting accuracy: An analysis and review. <em>International Journal of Forecasting</em>, 16(4), 437–450.</li>
+  <li>Leiner, J., Duan, B., Wasserman, L., &amp; Ramdas, A. (2023). Data fission: Splitting a single data point. <em>Journal of the American Statistical Association</em>.</li>
+</ul>

@@ -1,0 +1,241 @@
+<!-- title: Variance calculations -->
+<!-- description: How {{project}} turns a point estimate into a confidence interval and p-value: the engines, how the default is chosen, how to choose the engine and level, and how to read one-sided intervals. -->
+
+<p>A point estimate alone doesn't tell you whether a lift is statistically significant. {{project}} attaches a confidence interval and a p-value to every effect, and a standard error for most engines, using one of several <em>inference engines</em>. Each engine answers the same question, "how much would this estimate vary if there were no effect?", from a different source of variation. The right technique depends on the estimator and the shape of the study, so {{project}} chooses one for you by default.</p>
+<p>Two walkthroughs show the default engines step by step on the shared simulated dataset: the <a href="variance-placebo.html">studentized placebo</a> for one test geo and the <a href="variance-bootstrap.html">cluster bootstrap</a> for several.</p>
+
+<h2>Default engine</h2>
+<p>With no estimator set, {{package}} chooses one by rolling-origin cross-validation, among SDID and GSDID variants for two or more test geos, so a default analysis gets the studentized placebo for one test geo and the cluster bootstrap for several.</p>
+<table>
+  <tr><th>Estimator</th><th>One test geo</th><th>Two or more test geos</th></tr>
+  <tr><td><code>"SC"</code>, <code>"ASC"</code> (<code>SCModel</code>, <code>ASCModel</code>)</td><td><a href="variance-placebo.html">Studentized placebo</a></td><td>Studentized placebo on the averaged series</td></tr>
+  <tr><td><code>"SDID"</code>, <code>"GSDID"</code> (<code>SDIDModel</code>, <code>GSDIDModel</code>)</td><td><a href="variance-placebo.html">Studentized placebo</a></td><td><a href="variance-bootstrap.html">Cluster bootstrap</a> with frozen penalties: <code>Bootstrap(freeze_regularization=True)</code>, 100 draws, seed 0</td></tr>
+</table>
+<p>The <code>_noInt</code> and <code>_noTW</code> variants follow their family. SC and ASC combine several test geos into one series (their mean, unless <code>aggregation_method="sum"</code>), so they always see one test series.</p>
+<p>For SDID and GSDID with several test geos, the cluster bootstrap resamples the test geos as well as the donors, so the interval reflects how the effect varies across test geos; the placebo uses donors alone. The bootstrap also runs when there are no more donors than test geos, where the placebo can't.</p>
+
+<p>All intervals are <strong>95% two-sided</strong> by default (<code>confidence_level=0.95</code>, <code>ci_tails="two"</code>). A one-sided interval needs a direction registered in advance; see <a href="#one-sided-intervals">One-sided intervals</a>.</p>
+<p>When a design sets <code>estimator</code> and leaves <code>inference</code> unset, the saved settings record the engine its MDE used, so the analysis keeps that engine even if a later release changes the default. Settings built with <code>SavedSettings.from_holdout</code> or <code>from_study</code> save a 95% two-sided level and no engine, so the analysis picks the default above from the number of test geos.</p>
+
+<h2>Engines</h2>
+<table>
+  <tr><th>Engine</th><th>Spec</th><th>Source of variation</th><th>SC / ASC</th><th>SDID / GSDID</th></tr>
+  <tr><td>Placebo</td><td><code>Placebo()</code></td><td>Donors pseudo-treated in place of the test geos</td><td>Yes</td><td>Yes (<code>clt</code> only)</td></tr>
+  <tr><td>Cluster bootstrap</td><td><code>Bootstrap()</code></td><td>Whole geos resampled with replacement</td><td>No</td><td>Yes, 2+ test geos</td></tr>
+  <tr><td>Jackknife</td><td><code>Jackknife()</code></td><td>Leave one geo out</td><td>Yes (donors only)</td><td>Yes (donors only with one test geo)</td></tr>
+  <tr><td>Permutation</td><td><code>Permutation()</code></td><td>Every geo, including the test geo, serves in turn as treated</td><td>Yes</td><td>No</td></tr>
+  <tr><td>Conformal</td><td><code>Conformal()</code></td><td>Block permutations over time of the residual series</td><td>Yes, two-sided only</td><td>No</td></tr>
+</table>
+<p>Specs come from <code>{{package}}.scmtools</code>. With {{package}}, pass a list of them as <code>GeoDesignConfig(inference=[...])</code>. It is saved with the settings and <code>analyze_geo_study</code> uses it when the design also sets <code>estimator</code> (see <a href="#choose-the-engine-and-level">Choose the engine and level</a>). With the scmtools engine directly, pass the list to the model.</p>
+<p>The headline interval comes from the default engine for the panel's shape when that engine is in your list, wherever it is listed, and otherwise from the first engine in the list that can run. Every engine that runs appears side by side in <code>result.comparison</code>, and <code>result.inference_table</code> lists every requested engine with its status and, for one that was dropped or failed, the reason.</p>
+
+<h3>Jackknife</h3>
+<ul>
+  <li><strong>SDID and GSDID, two or more test geos:</strong> Algorithm 3 of Arkhangelsky et al. (2021). Drop each geo in turn, keep the main fit's weights fixed, re-estimate, and use \(\hat V = \frac{N-1}{N} \sum_i \left(\hat\tau_{(-i)} - \hat\tau\right)^2\) with \(\mathrm{df} = N - 1\).</li>
+  <li><strong>One test series (SC and ASC always; SDID or GSDID with one test geo):</strong> the test series can't be dropped, so each <em>donor</em> is dropped in turn with a full refit, and the textbook delete-one variance is used with \(\mathrm{df} = N_{\mathrm{donors}} - 1\). SDID and GSDID print a notice that they use this donors-only variant.</li>
+</ul>
+<p>Jackknife is fast and useful as a comparison, but it isn't a default. Its leave-one-out estimates are in <code>result.loo_effects</code>, which is filled only when jackknife is among the engines.</p>
+
+<h3>Permutation</h3>
+<p>Unlike placebo, permutation keeps the test geo <em>in</em> the pool. Under the sharp null of no effect, treatment is exchangeable across all geos, so every geo serves in turn as the treated unit. The default construction, <code>ci_method="inversion"</code>, re-optimizes the reference distribution at every hypothesized effect (Hahn &amp; Shi 2017). It is the most rigorous randomization-inference interval and the most computationally intensive, about 200 refits per donor. If the projected refits exceed <code>max_total_fits=10000</code> (50 or more donors at the default <code>grid_resolution=200</code>), the engine fails and is dropped with a notice; lower <code>grid_resolution</code> or raise <code>max_total_fits</code>. <code>"quantile"</code> and <code>"clt"</code> are faster alternatives on a fixed pool. SC family only.</p>
+
+<h3>Conformal</h3>
+<p>Conformal inference (Chernozhukov, Wüthrich &amp; Zhu 2021) permutes over <em>time</em> rather than geos. For each hypothesized effect it imposes the null on the post-period, refits, and compares the post-period residuals with moving-block permutations of the full residual series. It needs time-stationary residuals, which the pre-period weight fit partly violates, so it is available as a comparison for the SC family only, and only for two-sided intervals.</p>
+
+<h2>Choose the engine and level</h2>
+<p>With {{package}}, set <code>inference</code>, <code>confidence_level</code> and <code>ci_tails</code> on <code>GeoDesignConfig</code>. The design uses them for the MDE, <code>SavedSettings.from_design</code> saves them in the settings you keep before the study starts, and <code>analyze_geo_study</code> uses them as saved, keeping <code>inference</code> only when the design also sets <code>estimator</code>. To keep a holdout you already chose, pass it as <code>holdout_geos</code> (<a href="set-up-a-study.html#evaluate-your-holdout">Set up a study</a>). This design names GSDID-TW (<code>"GSDID"</code> in code) and asks for a 90% interval from a 500-draw bootstrap, with the jackknife beside it:</p>
+<pre><code class="language-python">from datetime import datetime
+from zoneinfo import ZoneInfo
+
+from {{package}} import (ALL_OTHER_GEOS, Columns, GeoDesignConfig, Intervention, SavedSettings,
+                     analyze_geo_study, design_geo_study)
+from {{package}}.datasets import simulate_lift, simulated_example_panel
+from {{package}}.scmtools import Bootstrap, Jackknife
+
+PACIFIC = ZoneInfo("America/Los_Angeles")
+START = datetime(2030, 12, 16, tzinfo=PACIFIC)  # midnight Pacific
+END = datetime(2030, 12, 30, tzinfo=PACIFIC)    # midnight Pacific, exclusive
+COLUMNS = Columns(outcome_var="conversions", geo_var="geo", date_var="date")
+
+panel = simulated_example_panel()
+history = panel.query('date <= "2030-11-16"')
+design = design_geo_study(
+    GeoDesignConfig(
+        panel=history,
+        **COLUMNS,
+        intervention=Intervention.GO_DARK,
+        training_periods=56,
+        test_periods=14,
+        holdout_geos=["com-2001", "com-2002"],
+        estimator="GSDID",
+        confidence_level=0.90,
+        inference=[Bootstrap(iterations=500, freeze_regularization=True), Jackknife()],
+    )
+)
+settings = SavedSettings.from_design(design, start_time=START, end_time=END)
+print(settings)</code></pre>
+<pre><code class="language-text">Warning: GeoLift: only 2 holdout geos: with fewer than 6, the multi-window MDE or its power curve may be optimistic.
+Intervention   GO_DARK
+Holdout geos   2: com-2001, com-2002
+Exposed geos   23: com-2003, com-2004, com-2005, com-2006, com-2007, com-2008, com-2009,
+               com-2010, com-2011, com-2012, com-2013, com-2014, com-2015, com-2016,
+               com-2017, com-2018, com-2019, com-2020, com-2021, com-2022, com-2023,
+               com-2024, com-2025
+Start / end    2030-12-16 08:00 to 2030-12-30 08:00 UTC (end exclusive)
+Estimator      GSDID
+Inference      90% two-sided; bootstrap, CLT interval, 500 draws, seed 0; jackknife, CLT interval
+Study ID       not submitted</code></pre>
+<p>The <code>Inference</code> line records the level, the sides and the engines in the order you listed them; the headline engine follows the rule in <a href="#engines">Engines</a>. The analysis reads them from the settings:</p>
+<pre><code class="language-python">observed = simulate_lift(panel, settings.holdout_geos, "2030-12-16", lift=-0.10)
+analysis = analyze_geo_study(observed, settings, exposed=ALL_OTHER_GEOS, **COLUMNS)
+result = analysis.result
+print(result.inference_table[["engine", "lower_ci", "upper_ci", "se", "df"]])
+print(len(result.loo_effects), "leave-one-out estimates")</code></pre>
+<pre><code class="language-text">      engine   lower_ci   upper_ci        se  df
+0  bootstrap -99.249454 -83.792920  4.517124  24
+1  jackknife -91.605345 -91.437028  0.049190  24
+25 leave-one-out estimates</code></pre>
+<p>The bootstrap supplies the headline interval in <code>result.ci</code> and in the analysis summary. The jackknife's interval is far narrower; use it only as a comparison. Because the jackknife ran, <code>result.loo_effects</code> holds one estimate per dropped geo: 2 test geos and 23 donors.</p>
+<p>To choose the engine or level for a study planned without a design, evaluate its holdout with <code>GeoDesignConfig(holdout_geos=...)</code> as above and save the settings with <code>from_design</code> before the study starts.</p>
+
+<h2>Degrees of freedom</h2>
+<p>Wald intervals use a Student-t cutoff whose degrees of freedom count <em>geos</em>, not replicates: more replicates add resolution, not information.</p>
+<table>
+  <tr><th>Engine</th><th>Degrees of freedom</th></tr>
+  <tr><td>Placebo</td><td>\(N_{\mathrm{donors}} - 1\)</td></tr>
+  <tr><td>Cluster bootstrap</td><td>\(N_{\mathrm{tr}} + N_{\mathrm{donors}} - 1\)</td></tr>
+  <tr><td>Jackknife (SDID, 2+ test geos)</td><td>\(N_{\mathrm{tr}} + N_{\mathrm{donors}} - 1\)</td></tr>
+  <tr><td>Jackknife (donors only)</td><td>\(N_{\mathrm{donors}} - 1\)</td></tr>
+  <tr><td>Permutation (<code>clt</code>)</td><td>\(N_{\mathrm{donors}}\)</td></tr>
+</table>
+<p>For the placebo with one test geo and for the jackknife, a donor or geo whose refit fails numerically is left out of the count. Test-inversion, quantile and conformal intervals use no t cutoff and report no degrees of freedom. The degrees of freedom also set the minimum detectable effect, which is why MDEs are only comparable between designs that use the same engine, construction, sidedness and degrees of freedom.</p>
+
+<h2>One-sided intervals</h2>
+<p>Set <code>ci_tails</code> to get a one-sided interval at the same nominal level: on <code>GeoDesignConfig</code> with {{package}}, or on any model with the scmtools engine. A 95% one-sided interval uses the 95th percentile of the reference distribution, not the 97.5th, so it is tighter on its finite side.</p>
+<table>
+  <tr><th><code>ci_tails</code></th><th>Interval</th><th>Tests</th></tr>
+  <tr><td><code>"two"</code> <span class="badge default">Default</span></td><td>\([\hat\tau - t\,\mathrm{SE},\ \hat\tau + t\,\mathrm{SE}]\)</td><td>\(\tau \ne 0\)</td></tr>
+  <tr><td><code>"lower"</code></td><td>\([\hat\tau - t\,\mathrm{SE},\ +\infty)\)</td><td>\(\tau \gt 0\)</td></tr>
+  <tr><td><code>"upper"</code></td><td>\((-\infty,\ \hat\tau + t\,\mathrm{SE}]\)</td><td>\(\tau \lt 0\)</td></tr>
+</table>
+<ul>
+  <li>The value names the bound that is <strong>finite</strong>, so the implied test runs the other way. To test "did the campaign increase the outcome?" in a <code>LAUNCH</code> study, use <code>ci_tails="lower"</code>. In a <code>GO_DARK</code> study the test geos stop receiving the ads, so the same question is <code>ci_tails="upper"</code>. The open side is reported as <code>&plusmn;inf</code>, not NaN.</li>
+  <li>One-sided intervals require <code>confidence_level &gt; 0.5</code>; anything else raises <code>ValueError</code>.</li>
+  <li><code>inversion</code> requests are coerced to <code>clt</code> with a warning, and <code>Conformal</code> is dropped with a notice.</li>
+  <li>The backdating and placebo diagnostics stay two-sided, because their acceptance rule, "the interval contains zero", would be met trivially on an open side.</li>
+</ul>
+<div class="callout warning">
+  <p><strong>Pre-register the direction.</strong> Choosing the side after seeing the sign of the estimate turns a nominal 95% one-sided interval into roughly a 90% two-sided one, and nothing in the output reveals it. Record the direction in your test plan before the start date. With {{package}}, setting <code>ci_tails</code> at design time saves it in the settings before the study starts. In a design where ads are <em>withheld</em> from the test geos, a positive ad effect appears as a negative effect (see <a href="end-to-end.html#reading-the-sign">Reading the sign</a>).</p>
+</div>
+
+<h2>When an engine fails</h2>
+<ul>
+  <li>If an engine can't run on your data (too few donors, a single test geo for the bootstrap, a one-sided conformal request), it is dropped with a notice. The headline then comes from the panel's default engine if it is in your list, otherwise from the first remaining engine (see <a href="#engines">Engines</a>). If none of the requested engines fits the panel, the default engine runs instead, with a notice.</li>
+  <li>If an engine fails while running, for example numerically, its interval is dropped with a notice and the next engine that succeeded supplies the headline.</li>
+  <li>If no engine survives, the point estimate is still returned, without an interval, and the analysis status is <code>"inference_unavailable"</code>. <code>result.is_significant</code> is then <code>None</code>: the effect wasn't tested, which does <strong>not</strong> mean "no effect". Check <code>result.ci</code>.</li>
+  <li><code>inference=[]</code> turns inference off intentionally; that is not a failure. The analysis status is <code>"inference_disabled"</code>, and a design with it reports no MDE.</li>
+  <li>A point fit that fails numerically gives <code>status="fit_failed"</code> with <code>result=None</code>; other errors in the point fit raise. With the scmtools engine directly, every point-fit error raises.</li>
+</ul>
+<p>Each notice is also a warning that the analysis keeps in <code>analysis.validity_warnings</code>; the common ones start <code>'&lt;engine&gt;' inference is not valid for</code> or <code>'&lt;engine&gt;' inference failed</code>. <code>result.inference_table</code> gives each engine's status and reason. See <a href="troubleshooting.html#analysis-statuses">Analysis statuses</a>.</p>
+
+<h2>Usage examples</h2>
+<p>The first, second and last snippets use the scmtools engine directly, on a <code>StudyConfig</code> built from the simulated panel above. With {{package}}, set the same <code>estimator</code>, <code>inference</code>, <code>confidence_level</code> and <code>ci_tails</code> on <code>GeoDesignConfig</code>, as in <a href="#choose-the-engine-and-level">Choose the engine and level</a>. See <a href="api-reference.html#advanced-fit-models-directly">Analyze results</a> for when to use the engine directly.</p>
+
+<h3>Exact rank interval for a single test geo</h3>
+<p><code>study_for</code> builds a study from the simulated panel with a 10% drop in the given test geos from Dec 16:</p>
+<pre><code class="language-python">from {{package}}.scmtools import ASCModel, Placebo, StudyConfig
+
+
+def study_for(test_geos):
+    observed = simulate_lift(panel, test_geos, "2030-12-16", lift=-0.10)
+    observed["treated"] = observed["geo"].isin(test_geos).astype(int)
+    return StudyConfig(
+        panel=observed, outcome_var="conversions", unit_id_var="geo", date_var="date",
+        treatment_var="treated", treatment_ds="2030-12-16",
+    )
+
+
+study = study_for(["com-2001"])   # one test geo, 24 donors
+model = ASCModel(inference=[Placebo(ci_method="quantile")], verbose=False)
+model.fit(study=study)
+lo, hi = model.result().ci
+print(f"[{lo:.1f}, {hi:.1f}], p = {model.result().p_value:.2f}")</code></pre>
+<pre><code class="language-text">[-195.1, -6.3], p = 0.04</code></pre>
+<p>With 24 donors the smallest attainable p-value is \(1/25 = 0.04\), reached here because the test geo's effect is larger in magnitude than every donor's placebo effect. With fewer than 20 donors this interval would be unbounded at 95%. The engine also warns that 24 donor statistics are fewer than 40, so the quantile tail is unstable.</p>
+
+<h3>Several engines side by side</h3>
+<pre><code class="language-python">from {{package}}.scmtools import Conformal, Jackknife, Permutation, SCModel
+
+model = SCModel(
+    inference=[Placebo(), Permutation(ci_method="quantile"), Conformal(), Jackknife()],
+    verbose=False,
+)
+model.fit(study=study)
+print(model.result().inference_table[["engine", "lower_ci", "upper_ci", "se", "df", "p_value"]])</code></pre>
+<pre><code class="language-text">                  engine    lower_ci   upper_ci         se    df   p_value
+0                placebo -129.389824 -74.459642  13.276770  23.0       NaN
+1  permutation[quantile] -224.354165  20.504699        NaN   NaN  0.080000
+2              conformal -120.085870 -83.763598        NaN   NaN  0.005556
+3              jackknife -111.032636 -92.816831   4.402808  23.0       NaN</code></pre>
+<p>The placebo supplies the headline. The fixed-pool permutation interval is wide because the test geo stays in the pool and distorts the donors' placebo fits; the default <code>inversion</code> construction re-optimizes at each hypothesized effect to handle that, at far greater cost. In this table the CLT engines show a standard error and degrees of freedom and the rank and conformal engines show their p-value; <code>result.comparison</code> has every engine's p-value.</p>
+
+<h3>One-sided interval</h3>
+<p>Registered before the start: "the ads raised conversions". The design below names ASC and holds out one geo in a <code>GO_DARK</code> study, so the test is \(\tau \lt 0\) and the finite bound is the upper one:</p>
+<pre><code class="language-python">one_sided = design_geo_study(
+    GeoDesignConfig(
+        panel=history,
+        **COLUMNS,
+        intervention=Intervention.GO_DARK,
+        training_periods=56,
+        test_periods=14,
+        holdout_geos=["com-2001"],
+        estimator="ASC",
+        ci_tails="upper",
+    )
+)
+settings_1 = SavedSettings.from_design(one_sided, start_time=START, end_time=END)
+observed_1 = simulate_lift(panel, settings_1.holdout_geos, "2030-12-16", lift=-0.10)
+analysis_1 = analyze_geo_study(observed_1, settings_1, exposed=ALL_OTHER_GEOS, **COLUMNS)
+print(analysis_1.result.ci)
+analysis_1</code></pre>
+<pre><code class="language-text">(-inf, -78.84586404728326)
+Fit                succeeded: fit and interval available
+                   (possible outcomes: succeeded, fit failed, no interval,
+                   inference turned off)
+Estimator          ASC, from the saved settings
+Treated            1 holdout geo: com-2001
+Donors             24 exposed geos: com-2002, com-2003, com-2004, com-2005, com-2006,
+                   com-2007, com-2008, com-2009, com-2010, com-2011, com-2012, com-2013,
+                   com-2014, com-2015, com-2016, com-2017, com-2018, com-2019, com-2020,
+                   com-2021, com-2022, com-2023, com-2024, com-2025
+Study days         2030-12-16 to 2030-12-29 (14 days)
+Effect             ATT = -100.6660  95% one-sided CI (-inf, -78.8459]  (placebo, CLT interval)  significant
+Relative effect    -10.69%  95% one-sided CI (-inf, -8.37%]
+Validity warnings  none</code></pre>
+<p>The settings' <code>Inference</code> line reads <code>95% one-sided (ci_tails=upper); placebo, seed 0</code>, so the direction is on record before the study starts. With the scmtools engine directly, pass <code>ci_tails="upper"</code> to the model.</p>
+
+<h3>Skip inference while exploring</h3>
+<pre><code class="language-python">from {{package}}.scmtools import GSDIDModel
+
+quick = GSDIDModel(inference=[], do_backdating=False, do_placebo_analysis=False, verbose=False)
+quick.fit(study=study)
+print(quick.result().att, quick.result().ci)   # point estimate only; not for reporting</code></pre>
+<pre><code class="language-text">-89.62759532935402 (nan, nan)</code></pre>
+
+<h2>FAQs</h2>
+<h3>Which engine should I use?</h3>
+<p>The default. It picks by panel shape: the studentized placebo for one test series, and the cluster bootstrap with frozen penalties for two or more test geos with SDID or GSDID. Override it only for a specific reason, such as an exact rank-based test for a single geo.</p>
+<h3>Why is my interval infinite?</h3>
+<p>Either you asked for a one-sided interval, whose open side is <code>&plusmn;inf</code> by design, or you used <code>ci_method="quantile"</code> with too few donors to reject at your level. With \(n\) donors the smallest attainable p-value is \(1/(n+1)\), so fewer than 20 donors at 95% (10 at 90%) gives an unbounded interval. Add donors or use <code>ci_method="clt"</code>.</p>
+<h3>How many bootstrap iterations should I use?</h3>
+<p>The default of 100 is adequate for design work and exploration. For a final readout, more iterations (for example 500) reduce Monte Carlo error in the interval endpoints. The degrees of freedom count geos, not iterations, so more iterations don't narrow the interval systematically.</p>
+<h3>Can I compare intervals between two designs or estimators?</h3>
+<p>Only when they use the same engine, interval construction, sidedness and confidence level. A single-geo design on the placebo and a multi-geo design on the bootstrap differ in construction, not just in data.</p>
+
+<h2>References</h2>
+<ul>
+  <li>Arkhangelsky, D., Athey, S., Hirshberg, D. A., Imbens, G. W., &amp; Wager, S. (2021). Synthetic difference-in-differences. <em>American Economic Review</em>, 111(12), 4088–4118.</li>
+  <li>Chernozhukov, V., Wüthrich, K., &amp; Zhu, Y. (2021). An exact and robust conformal inference method for counterfactual and synthetic controls. <em>Journal of the American Statistical Association</em>, 116(536), 1849–1864.</li>
+  <li>Ferman, B., &amp; Pinto, C. (2021). Synthetic controls with imperfect pretreatment fit. <em>Quantitative Economics</em>, 12(4), 1197–1221.</li>
+  <li>Hahn, J., &amp; Shi, R. (2017). Synthetic control and inference. <em>Econometrics</em>, 5(4), 52.</li>
+</ul>

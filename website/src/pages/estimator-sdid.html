@@ -1,0 +1,32 @@
+<!-- title: Synthetic DiD -->
+<!-- nav_title: Synthetic DiD (SDID) -->
+<!-- description: Synthetic DiD weights the donors and the days before the test, then runs a difference-in-differences on the weighted data. Levels don't have to match, only the trends. -->
+<!-- layout: wide -->
+<!-- styles: methods/viz.css -->
+<!-- scripts: methods/d3.min.js, methods/common.js, methods/scenarios.js, methods/sdid.js -->
+<div class="mviz"><div id="method-root"></div></div>
+<div class="wide-prose">
+<h2>The model</h2>
+<p>On every model page, \(Y_t\) is the test-geo outcome in period \(t\) (with several test geos, their average, or their sum when <code>aggregation_method="sum"</code> is set on <code>GeoDesignConfig</code>) and \(Y_{jt}\) the outcome of donor \(j = 1, \ldots, J\). The test starts at \(t_0\), leaving \(T_{\text{pre}}\) periods before it and \(T_{\text{post}}\) after. Stacking the pre-period gives the test-geo vector \(a\) (length \(T_{\text{pre}}\)) and the donor matrix \(B\) (\(T_{\text{pre}} \times J\)), whose column \(x_j\) is donor \(j\)'s pre-period profile.</p>
+
+<p>Synthetic difference-in-differences (Arkhangelsky et al. 2021) weights both the donors and the pre-period, then compares changes rather than levels.</p>
+<h3>Step 1: unit weights</h3>
+<div class="math">\[(\hat\omega_0, \hat\omega) = \argmin_{\omega_0,\, \omega} \sum_{t \lt t_0} \left(\omega_0 + \sum_{j=1}^{J} \omega_j Y_{jt} - a_t\right)^2 + T_{\text{pre}}\, \zeta^2 \lVert \omega \rVert^2 \quad \text{subject to} \quad \omega_j \ge 0, \ \ \sum_{j} \omega_j = 1\]</div>
+<p>The intercept \(\omega_0\) means the donors only have to match the test geos' trajectory, not their level. The penalty spreads weight over more donors. It starts from</p>
+<div class="math">\[\zeta = \left(N_{\text{tr}}\, T_{\text{post}}\right)^{1/4} \hat\sigma_{\Delta},\]</div>
+<p>where \(N_{\text{tr}}\) is the number of test geos and \(\hat\sigma_{\Delta}\) the standard deviation of the donors' period-over-period changes in the pre-period. With <code>cv_for_regularization=True</code> (the default), 20 values evenly spaced in \([0, \zeta]\) are tried: each fits the unit weights on the first 70% of the pre-period and is scored on the remaining 30%, and the lowest-error value is selected.</p>
+<h3>Step 2: time weights</h3>
+<div class="math">\[(\hat\lambda_0, \hat\lambda) = \argmin_{\lambda_0,\, \lambda} \sum_{j=1}^{J} \left(\lambda_0 + \sum_{t \lt t_0} \lambda_t Y_{jt} - \bar Y_{j,\text{post}}\right)^2 + J\, \zeta_\lambda^2 \lVert \lambda \rVert^2 \quad \text{subject to} \quad \lambda_t \ge 0, \ \ \sum_{t} \lambda_t = 1\]</div>
+<p>Here \(\bar Y_{j,\text{post}}\) is donor \(j\)'s post-period average and \(\zeta_\lambda = 10^{-6}\, \hat\sigma_{\Delta}\), a negligible ridge (Clarke, Pailañir, Athey &amp; Imbens 2024). Only donors are used, so the test geos' post-period outcomes never enter the weights. SDID-TW (<code>"SDID"</code> in code) uses these weights; SDID (<code>"SDID_noTW"</code>, <code>use_time_weights=False</code>) gives every pre-period \(\lambda_t = 1/T_{\text{pre}}\).</p>
+<h3>Step 3: the effect</h3>
+<div class="math">\[\hat\tau_{\text{SDID}} = \left(\bar Y_{\text{tr},\text{post}} - \sum_{t \lt t_0} \hat\lambda_t\, a_t\right) - \sum_{j=1}^{J} \hat\omega_j \left(\bar Y_{j,\text{post}} - \sum_{t \lt t_0} \hat\lambda_t Y_{jt}\right)\]</div>
+<p>This is the weighted two-way fixed-effects regression</p>
+<div class="math">\[\left(\hat\tau, \hat\mu, \hat\alpha, \hat\beta\right) = \argmin_{\tau, \mu, \alpha, \beta} \sum_{i, t} \left(Y_{it} - \mu - \alpha_i - \beta_t - W_{it}\, \tau\right)^2 \hat\omega_i \hat\lambda_t ,\]</div>
+<p>where \(W_{it} = 1\) for test geos from \(t_0\) on, test geos get weight \(1/N_{\text{tr}}\) and post-period periods weight \(1/T_{\text{post}}\).</p>
+<h3>Counterfactual</h3>
+<div class="math">\[\hat Y_t(0) = \sum_{j=1}^{J} \hat\omega_j Y_{jt} + \sum_{s \lt t_0} \hat\lambda_s \left(a_s - \sum_{j=1}^{J} \hat\omega_j Y_{js}\right)\]</div>
+<p>Its average gap over the post-period equals \(\hat\tau_{\text{SDID}}\).</p>
+<p>The walkthrough above shows SDID-TW and uses \(\zeta\) directly (<code>cv_for_regularization=False</code>).</p>
+<p>Uncertainty: the <a href="variance-placebo.html">studentized placebo</a> for one test geo and the <a href="variance-bootstrap.html">cluster bootstrap</a> for two or more.</p>
+</div>
+<noscript><p>This page is an interactive walkthrough and needs JavaScript.</p></noscript>

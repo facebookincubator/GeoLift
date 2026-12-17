@@ -1,0 +1,57 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "geolift"
+dynamic = ["version"]
+description = "Synthetic control, synthetic DiD and DiD estimators with inference, power analysis and geo experiment design."
+readme = "README.md"
+requires-python = ">=3.11"
+authors = [{ name = "Meta Platforms, Inc." }]
+classifiers = [
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+]
+dependencies = [
+    "cvxpy>=1.7",
+    "numpy>=2.2",
+    "pandas>=2.3",
+    "plotly>=5.17",
+    "scikit-learn>=1.6",
+    "scipy>=1.16",
+    "statsmodels>=0.14",
+    "threadpoolctl>=3.5",
+]
+
+[project.optional-dependencies]
+panel = ["linearmodels>=6.0"]
+plots = ["kaleido>=0.2"]
+benchmarks = ["arviz", "causalpy", "diff-diff", "jax", "meridian-geox", "pyarrow"]
+test = ["linearmodels>=6.0", "parameterized>=0.9"]
+
+[tool.setuptools.dynamic]
+version = { attr = "geolift.scmtools.__version__" }
+
+[tool.setuptools.packages.find]
+include = ["geolift*"]
+
+[tool.setuptools.package-data]
+"geolift.scmtools" = [
+    "py.typed",
+    "datasets/data/*.csv",
+    "datasets/description/*.rst",
+    "tests/snapshots/*.csv",
+    "benchmarks/geox/README.md",
+    "benchmarks/external/r/*.R",
+    "benchmarks/triplewhale/*.R",
+]
+geolift = ["py.typed", "examples/*.ipynb"]
+
+[tool.pyrefly]
+project-includes = ["geolift"]
+python-version = "3.11.0"
+preset = "legacy"
+ignore-missing-imports = ["*"]

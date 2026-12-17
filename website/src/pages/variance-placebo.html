@@ -1,0 +1,70 @@
+<!-- title: Studentized placebo -->
+<!-- nav_title: Studentized placebo -->
+<!-- description: The default interval for one test geo. Each donor serves in turn as the test geo, and the spread of their placebo effects, adjusted for fit quality, sets the standard error. -->
+<!-- layout: wide -->
+<!-- styles: methods/viz.css -->
+<!-- scripts: methods/d3.min.js, methods/common.js, methods/scenarios.js, methods/vg-common.js, methods/vg-placebo.js -->
+<div class="mviz"><div id="method-root"></div></div>
+<div class="wide-prose">
+<h2>How {{project}} computes it</h2>
+<p>The real test geos are removed from the pool. Each donor (or, with several test geos in SDID or GSDID, each random cluster of as many donors as there are test geos) serves in turn as the pseudo-treated unit, the counterfactual is rebuilt from the remaining donors, and the spread of these placebo effects measures the sampling variability an effect must exceed.</p>
+<p>Donors that are hard to reproduce produce large placebo effects simply because their fit is poor. Following Ferman &amp; Pinto (2021), {{project}} <strong>studentizes</strong> each placebo effect by that run's own pre-period root-mean-squared prediction error (RMSPE), and rescales the result to outcome units with the test geos' pre-period RMSPE. Each donor's RMSPE is first floored at a quarter of the median donor RMSPE, so a donor that happens to be reproduced almost exactly can't dominate the spread; the test geos' own RMSPE is not floored:</p>
+<div class="math">\[\mathrm{SE} = \mathrm{RMSPE}_{\mathrm{tr}} \cdot \operatorname{sd}\left(\frac{\hat\tau_b}{\mathrm{RMSPE}_b}\right), \qquad \mathrm{CI} = \hat\tau \pm t_{\mathrm{df}}\,\mathrm{SE}, \qquad \mathrm{df} = N_{\mathrm{donors}} - 1\]</div>
+<p>This sizes the interval to the test geos' own pre-period fit rather than the donors' typical fit, which matters most when a test geo is an outlier. With one test geo all donors are enumerated, and a donor whose refit fails numerically is left out, along with its degree of freedom. SC and ASC then use the sample variance (dividing by \(n - 1\)). SDID and GSDID divide by the number of replicates, following Arkhangelsky et al. (2021, Algorithm 4); with several test geos they draw 100 random donor clusters instead of enumerating, and replace a draw whose refit fails with the next one. The number of draws is the model's <code>placebo_iterations</code> argument in the scmtools engine, not a <code>Placebo()</code> option; {{package}} uses the default.</p>
+<p>When the test geos' pre-period fit is exact (a residual sum of squares at most a millionth of the pre-period sum of squares around the mean, common when donors outnumber pre-periods), their RMSPE is round-off error and gives the interval no scale. The studentized placebo is then dropped with a notice, and the next engine in your list supplies the interval; with none left, the result keeps its estimate without one. The <code>"quantile"</code> construction below uses the raw placebo effects and still runs.</p>
+<p>SC and ASC combine several test geos into one series first, so they always run the one-geo version.</p>
+
+<h2>Interval constructions</h2>
+<table>
+  <tr><th><code>ci_method</code></th><th>Construction</th><th>Notes</th></tr>
+  <tr><td><code>"clt"</code> <span class="badge default">Default</span></td><td>Studentized t interval, as above</td><td>Recommended; the only construction for SDID and GSDID, which coerce other requests to it with a warning.</td></tr>
+  <tr><td><code>"quantile"</code></td><td>Exact inversion of the rank test on the raw placebo effects</td><td>Interval and rank p-value always agree. Can be unbounded (below).</td></tr>
+  <tr><td><code>"inversion"</code></td><td>Rank-test inversion with a studentized statistic, solved in closed form</td><td>SC family only, two-sided only; a one-sided request is coerced to <code>"clt"</code> with a warning.</td></tr>
+</table>
+<div class="callout warning">
+  <p><strong>An unbounded quantile interval is a valid result.</strong> With \(n\) placebo statistics the smallest attainable p-value is \(1/(n+1)\). If that is at or above \(\alpha\), no effect size can be rejected and both bounds are infinite. That happens with fewer than 20 donors at 95% confidence, or fewer than 10 at 90%. Use a larger donor pool or <code>ci_method="clt"</code>.</p>
+</div>
+<p>With several test geos, placebo needs strictly more donors than test geos, because each replicate draws as many donors as there are test geos and must leave a control. A placebo request that can't run is dropped with a notice. The cluster bootstrap, the default for that shape, then supplies the interval if it is in your list; otherwise the first remaining engine does, and if none is left the default engine runs.</p>
+<p>When placebo supplies the interval, the same placebo runs also feed the placebo diagnostic, <code>result.placebo_summary</code>, which is on for SC and ASC and for SDID or GSDID with one test geo. The diagnostic stays two-sided even when the interval is one-sided.</p>
+
+<h2>Usage</h2>
+<p>With {{package}}, one test geo gets the studentized placebo by default. Here the holdout is one geo in a <code>GO_DARK</code> study, fitted with ASC:</p>
+<pre><code class="language-python">from datetime import datetime
+from zoneinfo import ZoneInfo
+
+from {{package}} import ALL_OTHER_GEOS, Columns, Intervention, SavedSettings, analyze_geo_study
+from {{package}}.datasets import simulate_lift, simulated_example_panel
+
+PACIFIC = ZoneInfo("America/Los_Angeles")
+START = datetime(2030, 12, 16, tzinfo=PACIFIC)  # midnight Pacific
+END = datetime(2030, 12, 30, tzinfo=PACIFIC)    # midnight Pacific, exclusive
+COLUMNS = Columns(outcome_var="conversions", geo_var="geo", date_var="date")
+
+panel = simulated_example_panel()
+settings = SavedSettings.from_holdout(
+    holdout_geos=["com-2001"], start_time=START, end_time=END, intervention=Intervention.GO_DARK
+)
+observed = simulate_lift(panel, settings.holdout_geos, "2030-12-16", lift=-0.10)
+analysis = analyze_geo_study(observed, settings, exposed=ALL_OTHER_GEOS, estimator="ASC", **COLUMNS)
+result = analysis.result
+lo, hi = result.ci
+print(analysis.estimator, result.method, result.ci_method)
+print(f"SE {result.se:.2f}, 95% CI [{lo:.1f}, {hi:.1f}], df {result.degrees_of_freedom}")</code></pre>
+<pre><code class="language-text">ASC placebo clt
+SE 12.73, 95% CI [-127.0, -74.3], df 23</code></pre>
+<p>The 24 exposed geos are the donors, so the interval has 23 degrees of freedom. For the exact rank interval instead, pass <code>Placebo(ci_method="quantile")</code> in <code>GeoDesignConfig(estimator="ASC", inference=[...])</code> with {{package}} (see <a href="variance.html#choose-the-engine-and-level">Choose the engine and level</a>), or to a model class:</p>
+<pre><code class="language-python">from {{package}}.scmtools import ASCModel, Placebo, StudyConfig
+
+observed["treated"] = observed["geo"].isin(settings.holdout_geos).astype(int)
+study = StudyConfig(
+    panel=observed, outcome_var="conversions", unit_id_var="geo", date_var="date",
+    treatment_var="treated", treatment_ds="2030-12-16",
+)
+exact = ASCModel(inference=[Placebo(ci_method="quantile")], verbose=False)
+exact.fit(study=study)
+lo, hi = exact.result().ci
+print(f"[{lo:.1f}, {hi:.1f}], p = {exact.result().p_value:.2f}")</code></pre>
+<pre><code class="language-text">[-195.1, -6.3], p = 0.04</code></pre>
+<p>The rank interval is wider, and its p-value, 0.04, is the smallest that 24 donors allow. The engine also warns that 24 donor statistics are fewer than 40, so the quantile tail is unstable.</p>
+<p>For the other engines and how the default is chosen, see <a href="variance.html">Variance calculations</a>.</p>
+</div>

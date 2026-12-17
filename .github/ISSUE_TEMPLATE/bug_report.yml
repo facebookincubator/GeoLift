@@ -1,0 +1,65 @@
+name: Bug Report
+description: File a bug report.
+labels: ["bug"]
+title: "[Bug]: "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for taking the time to fill out a bug report.
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened?
+      description: Describe the bug and the behavior you expected.
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Minimal code sample
+      description: A short, complete and runnable example that shows the bug, with dummy data or a dataset from `geolift.scmtools.datasets` if needed.
+      render: python
+    validations:
+      required: true
+  - type: textarea
+    id: traceback
+    attributes:
+      label: Traceback or logs
+      description: Paste any traceback or logs the example produces. This is formatted as code, so no need for backticks.
+      render: shell
+  - type: input
+    id: geolift-version
+    attributes:
+      label: GeoLift version
+      description: The value of `geolift.scmtools.__version__`.
+    validations:
+      required: true
+  - type: input
+    id: python-version
+    attributes:
+      label: Python version
+  - type: input
+    id: os
+    attributes:
+      label: Operating system
+  - type: textarea
+    id: suggested-fix
+    attributes:
+      label: (Optional) Describe any fixes you have considered.
+  - type: dropdown
+    id: pull-request
+    attributes:
+      label: Pull request
+      description: Are you willing to open a pull request that fixes this bug? See CONTRIBUTING.md.
+      options:
+        - "Yes"
+        - "No"
+  - type: checkboxes
+    id: terms
+    attributes:
+      label: Code of Conduct
+      description: By submitting this issue, you agree to follow the Code of Conduct in CODE_OF_CONDUCT.md.
+      options:
+        - label: I agree to follow the Code of Conduct
+          required: true

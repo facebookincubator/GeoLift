@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.0.0 (unreleased)
+## 1.0.1 (2026-12-17)
 
 - First release. `geolift.scmtools`: synthetic control (plain, augmented
   and regularized), synthetic DiD (plain and generalized), DiD and Mean 2.0

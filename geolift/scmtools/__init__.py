@@ -48,7 +48,7 @@ import importlib
 from typing import TYPE_CHECKING
 
 # The released version; the distribution's `pyproject.toml` reads it.
-__version__ = "1.0.0"
+__version__ = "1.0.1"
 
 # Public name -> the submodule that defines it.
 _EXPORTS: dict[str, str] = {

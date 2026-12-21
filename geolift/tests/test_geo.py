@@ -207,11 +207,32 @@ class GeoStudyConfigTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "no geo code"):
             _config(panel)
 
-    def test_rejects_a_day_absent_for_every_geo(self) -> None:
-        panel = _panel()
-        panel = panel[panel["date"] != pd.Timestamp("2026-09-05")]
-        with self.assertRaisesRegex(ValueError, "absent for every geo"):
-            _config(panel)
+    def test_skips_a_day_absent_for_every_geo_with_one_warning(self) -> None:
+        skipped = "absent for every geo and skipped, e.g."
+        for day, pre, post, during in (
+            ("2026-09-05", 6, 3, ""),
+            (
+                "2026-09-09",
+                7,
+                2,
+                " 1 of them is in the study period, so the effect covers 1 fewer day.",
+            ),
+        ):
+            with self.subTest(day=day):
+                panel = _panel()
+                with warnings.catch_warnings(record=True) as caught:
+                    warnings.simplefilter("always")
+                    study = _config(panel[panel["date"] != pd.Timestamp(day)])
+                self.assertEqual(
+                    [str(w.message).removeprefix("GeoLift: ") for w in caught],
+                    [
+                        f"1 day is {skipped} ['{day}']; periods count only the days "
+                        f"the panel has.{during}"
+                    ],
+                )
+                self.assertEqual(
+                    (len(study.pre_periods), len(study.post_periods)), (pre, post)
+                )
 
     def test_mixed_known_levels_need_an_opt_in_and_any_string_ids_pass(self) -> None:
         mixed = _panel().replace({"geo": {"com-3": "r-3"}})

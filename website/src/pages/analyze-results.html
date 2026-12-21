@@ -58,7 +58,7 @@
   <li><strong>Cover the pre-period and the study, every day.</strong> Use the same geo IDs as the saved holdout: strings, at the same geo level.</li>
   <li><strong>Match the study's arms exactly.</strong> A panel geo in neither arm raises, and so does an arm geo missing from the panel. With <code>exposed=ALL_OTHER_GEOS</code> and an exposed arm saved in the settings, other panel geos are dropped with a warning instead.</li>
   <li><strong>One row per geo per day.</strong> Duplicate geo-days are rejected; aggregate them first.</li>
-  <li><strong>Missing geo-days raise</strong> unless you pass <code>zero_fill=True</code>, which fills each one with a zero outcome and counts them in <code>analysis.zero_filled_cells</code>. A missing row is rarely a true zero, so check the count. A day missing for every geo raises either way.</li>
+  <li><strong>Missing geo-days raise</strong> unless you pass <code>zero_fill=True</code>, which fills each one with a zero outcome and counts them in <code>analysis.zero_filled_cells</code>. A missing row is rarely a true zero, so check the count. A day missing for every geo, such as a tracking outage, is skipped with a warning either way, and the summary's Study days row counts the study days analyzed.</li>
   <li><strong>Outcomes must be numeric and finite.</strong> A row with a missing (NaN) outcome raises; <code>zero_fill</code> fills only absent rows.</li>
   <li><strong>Dates are calendar days</strong>, as datetimes at midnight or date strings. Numeric dates, such as Unix times, raise <code>TypeError</code>; times of day raise <code>ValueError</code>.</li>
 </ul>
@@ -140,7 +140,7 @@ Validity warnings  1</code></pre>
   <tr><td>treatment_ds</td><td>The date of <code>start_time</code></td><td>First treated day.</td></tr>
   <tr><td>post_end_ds</td><td>The panel's last day, capped at the declared end day</td><td>Last post-period day, included.</td></tr>
   <tr><td>timezone</td><td>The settings' <code>timezone</code>, else <code>"America/Los_Angeles"</code></td><td>IANA timezone that turns the saved study times into panel days. Pass it only if your panel's days are in another timezone than the study's.</td></tr>
-  <tr><td>zero_fill</td><td><code>False</code></td><td>Fill missing geo-days with a zero outcome and count them. A day missing for every geo raises either way.</td></tr>
+  <tr><td>zero_fill</td><td><code>False</code></td><td>Fill missing geo-days with a zero outcome and count them. A day missing for every geo is skipped with a warning either way.</td></tr>
   <tr><td>levels</td><td>Comscore markets, US states and US ZIP codes</td><td>Known geo levels, used to check whether the geo IDs mix levels and to fill <code>analysis.geo_levels</code>.</td></tr>
   <tr><td>allow_mixed_levels</td><td><code>False</code></td><td>Analyze geos that mix known levels with a warning instead of raising. We strongly recommend one level per study, since areas at different levels can overlap.</td></tr>
   <tr><td>verbose</td><td><code>False</code></td><td><code>True</code> prints the fit report: progress, sample sizes, weight and effect tables, and the runtime. A notice still prints when an inference method is dropped.</td></tr>

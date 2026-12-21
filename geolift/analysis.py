@@ -64,6 +64,8 @@ from .design import (
 )
 from .geo import (
     _mixed_levels_message,
+    _panel_days,
+    _skipped_days_message,
     geo_study_config,
     GeoLevel,
     KNOWN_GEO_LEVELS,
@@ -209,7 +211,8 @@ class GeoAnalysis:
         validity_warnings: The text of each warning the analysis emitted
             about the result's validity, once each: settings that differ from
             Meta's record or were not checked against it, the panel stopping before
-            the declared end day, panel geos dropped outside the saved arms,
+            the declared end day, days absent for every geo that were skipped,
+            panel geos dropped outside the saved arms,
             switched geos left out, geo IDs that mix known levels, a change to
             the saved specification, a selection's warnings, and every
             `Warning` (including `InferenceWarning`) the fit raised,
@@ -303,6 +306,15 @@ class GeoAnalysis:
             **kwargs,
         )
 
+    def _study_days_analyzed(self) -> int | None:
+        """Study days the fit's path holds; None without a dated path. Fewer
+        than the calendar days means days absent for every geo were skipped."""
+        path = None if self.result is None else self.result.effect_path
+        if path is None or not len(path) or path["post"].isna().any():
+            return None
+        days = pd.DatetimeIndex(path.loc[path["post"].astype(bool), "date"]).unique()
+        return int(((days >= self.treatment_ds) & (days <= self.post_end_ds)).sum())
+
     def summary(self) -> str:
         """The fit's outcome, estimator, arms, study days, effect and warnings, as
         aligned plain-text lines for `print`.
@@ -327,6 +339,13 @@ class GeoAnalysis:
         treated, donors = ("holdout", "exposed") if go_dark else ("exposed", "holdout")
         days = (self.post_end_ds - self.treatment_ds).days + 1
         first, last = self.treatment_ds.date(), self.post_end_ds.date()
+        span = f"{first} to {last} ({_count(days, 'day')})"
+        analyzed = self._study_days_analyzed()
+        if analyzed is not None and analyzed < days:
+            span = (
+                f"{first} to {last} ({analyzed} of {_count(days, 'day')}; "
+                f"{days - analyzed} absent for every geo)"
+            )
         warned = len(self.validity_warnings)
         result = self.result
         rows: list[tuple[str, str | tuple[str, ...]]] = [
@@ -345,7 +364,7 @@ class GeoAnalysis:
             *self._selection_rows(),
             ("Treated", _arm_list(self.treated_geos, treated)),
             ("Donors", _arm_list(self.donor_geos, donors)),
-            ("Study days", f"{first} to {last} ({_count(days, 'day')})"),
+            ("Study days", span),
             ("Effect", self._effect()),
         ]
         n = None if result is None else result.n_treated_before_aggregation
@@ -1218,6 +1237,7 @@ def analyze_geo_study(
         source = "selected" if selected else "override"
     notes += _departure(changes, follows, automatic)
     study = geo_study_config(window, aggregation_method=aggregation, **roles)
+    skipped_warning = _skipped_days_message(_panel_days(window, date_var), start)
     # Every estimator a specification can name is in the SC or SDID family.
     model = cast(SCModel | SDIDModel, model_from_specification(spec))
     model.verbose = verbose
@@ -1270,6 +1290,7 @@ def analyze_geo_study(
                     *checked_warnings,
                     timezone_warning,
                     end_warning,
+                    skipped_warning,
                     dropped_warning,
                     switched_warning,
                     _mixed_levels_message(found),

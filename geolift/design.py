@@ -199,6 +199,12 @@ def _geo_text(text: str, intervention: Intervention, fixed: bool = False) -> str
         ("training periods are short", "training days are short"),
         ("-period test window", "-day test window"),
         ("periods) is recommended", "days) is recommended"),
+        ("period is absent for every unit", "day is absent for every geo"),
+        ("periods are absent for every unit", "days are absent for every geo"),
+        (
+            "more calendar time than its period count",
+            "more calendar days than its day count",
+        ),
         (
             "period the assignment was selected on is a test period",
             "day the holdout was selected on is a test day",
@@ -479,7 +485,7 @@ class GeoDesignConfig:
             them.
         forced_exposed_geos: Geos kept in the exposed arm.
         zero_fill: Treat missing geo-days as zero; a day missing for every geo
-            still raises.
+            is skipped, not filled.
         max_geo_share: Per-geo cap; a geo with at least this share of total
             volume cannot be held out. None caps at `holdout_share / 5` under
             GO_DARK and sets no cap under LAUNCH.

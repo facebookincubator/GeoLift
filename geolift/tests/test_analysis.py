@@ -1484,6 +1484,29 @@ class SummaryTest(unittest.TestCase):
         )
         self.assertEqual(repr(analysis), analysis.summary())
 
+    def test_a_study_day_absent_for_every_geo_is_counted_and_recorded(self) -> None:
+        holdout = _GEOS[:3]
+        panel = _panel(_HISTORY_DAYS + _STUDY_DAYS, planted=holdout, effect=-10.0)
+        panel = panel[panel["ds"] != pd.Timestamp("2026-02-25")]
+        spec = _specification(inference=self._PLACEBO)
+        message = (
+            "1 day is absent for every geo and skipped, e.g. ['2026-02-25']; periods "
+            "count only the days the panel has. 1 of them is in the study period, "
+            "so the effect covers 1 fewer day."
+        )
+        with self.assertWarnsRegex(SCMToolsWarning, "1 day is absent for every geo"):
+            analysis = _analyze(
+                _settings(Intervention.GO_DARK, holdout, spec), _GEOS[3:], panel
+            )
+        self.assertIn(message, analysis.validity_warnings)
+        lines = analysis.summary().splitlines()
+        self.assertIn(
+            "Study days         2026-02-20 to 2026-03-05 (13 of 14 days; 1 absent "
+            "for every geo)",
+            lines,
+        )
+        self.assertIn("Validity warnings  1", lines)
+
     def test_an_aggregated_fit_says_how_in_its_own_row(self) -> None:
         holdout = _GEOS[:3]
         panel = _panel(_HISTORY_DAYS + _STUDY_DAYS, planted=holdout, effect=-10.0)

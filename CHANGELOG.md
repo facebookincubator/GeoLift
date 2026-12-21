@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- A day missing for every geo, such as a tracking outage, is now skipped with a
+  warning instead of raising, in design, analysis and `geo_study_config`. The
+  warning lists the days and is kept in `validity_warnings`; design windows
+  count only the days the panel has, and the analysis summary's Study days row
+  counts the study days analyzed.
+
 ## 1.0.1 (2026-12-17)
 
 - First release. `geolift.scmtools`: synthetic control (plain, augmented

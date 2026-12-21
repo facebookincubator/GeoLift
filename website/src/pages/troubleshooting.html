@@ -150,7 +150,6 @@ rejected  no ad entity: GeoLift: the cell needs at least one ad account, campaig
 <table class="msg-table">
   <tr><th>Error starts with</th><th>Cause</th><th>Fix</th></tr>
   <tr><td>panel is missing N (unit, date) cell(s)</td><td>A geo-day is missing for some geos.</td><td>Add the rows, or pass <code>zero_fill=True</code> if a missing row is a true zero. The count filled is in <code>zero_filled_cells</code>.</td></tr>
-  <tr><td>N days are absent for every geo</td><td>A day is missing for every geo. This raises even with <code>zero_fill=True</code>.</td><td>Add the missing days.</td></tr>
   <tr><td>df has N duplicate (unit, date) row(s)</td><td>The panel repeats a geo-day.</td><td>Aggregate to one row per geo and day.</td></tr>
   <tr><td>the panel's geos must match the study's exactly</td><td>The panel lacks some study geos, or has geos outside an explicit exposed arm.</td><td>Add the missing geos, or pass the right <code>exposed</code> arm.</td></tr>
   <tr><td>the settings record the exposed arm ...</td><td>An explicit <code>exposed</code> list differs from the arm the settings saved.</td><td>Pass <code>ALL_OTHER_GEOS</code>, or set <code>exposed_geos=None</code> on the settings.</td></tr>
@@ -158,7 +157,7 @@ rejected  no ad entity: GeoLift: the cell needs at least one ad account, campaig
   <tr><td>`exposed` must be geo IDs or ALL_OTHER_GEOS</td><td><code>exposed</code> is a bare string (<code>TypeError</code>).</td><td>Pass a list of geo IDs, or <code>ALL_OTHER_GEOS</code>.</td></tr>
   <tr><td>No time zone found with key ...</td><td><code>timezone</code> isn't a known IANA name (<code>ZoneInfoNotFoundError</code>).</td><td>Use a name such as <code>"America/New_York"</code>.</td></tr>
 </table>
-<p>This block tries four of them on the simulated panel that ships with {{project}}, reusing <code>check</code> and <code>planned</code> from above:</p>
+<p>This block tries three of them on the simulated panel that ships with {{project}}, reusing <code>check</code> and <code>planned</code> from above:</p>
 <pre><code class="language-python">from zoneinfo import ZoneInfoNotFoundError
 
 from {{package}} import ALL_OTHER_GEOS, Columns, analyze_geo_study
@@ -177,15 +176,13 @@ def analyze(data=observed, **changes):
 
 gap = (observed["geo"] == "com-2003") & (observed["date"] == "2030-10-01")
 check("missing geo-day", lambda: analyze(observed[~gap]))
-check("day missing for every geo", lambda: analyze(observed[observed["date"] != "2030-10-01"]))
 check("exposed as a string", lambda: analyze(exposed="com-2003"))
 try:
     analyze(timezone="America/Nowhere")
 except ZoneInfoNotFoundError as e:
     print(f"rejected  unknown timezone: {e}")</code></pre>
-<p>All four raise before any fit starts:</p>
+<p>All three raise before any fit starts:</p>
 <pre><code class="language-text">rejected  missing geo-day: GeoLift: panel is missing 1 (unit, date) cell(s), e.g. [('com-2003', Timestamp('2030-10-01 00:00:00'))]. Add the rows, or pass zero_fill=True if an absent row means a zero conversions.
-rejected  day missing for every geo: GeoLift: 1 days are absent for every geo, e.g. ['2030-10-01'].
 rejected  exposed as a string: GeoLift: `exposed` must be geo IDs or ALL_OTHER_GEOS; got 'com-2003'.
 rejected  unknown timezone: 'No time zone found with key America/Nowhere'</code></pre>
 
@@ -241,6 +238,7 @@ if __name__ == "__main__":
   <tr><td>`ALL_OTHER_GEOS` analyzes the saved exposed arm, so N panel geos outside the saved arms were dropped</td><td>The design left those geos out (excluded, or no training volume), so the analysis keeps them out too.</td><td>Nothing, if intended. To analyze every panel geo, set <code>exposed_geos=None</code> on the settings.</td></tr>
   <tr><td>geos [...] switched arms after the study started, so they are left out of the analysis</td><td>The holdout changed after the start, so those geos are in neither arm.</td><td>Check them, and remove any that changed before the start from <code>switched_geos</code>.</td></tr>
   <tr><td>the study's geo IDs mix the levels [...]</td><td>The geos mix Comscore markets, states or ZIP codes, whose areas can overlap. Building settings, submitting and updating warn early.</td><td>Use one level per study. Analysis raises on a mix unless <code>allow_mixed_levels=True</code>.</td></tr>
+  <tr><td>N days are absent for every geo and skipped</td><td>No geo has data for those days, such as after a tracking outage. The design and the analysis count only the days the panel has, so a window that crosses one spans more calendar days, and a skipped study day leaves the effect covering fewer days; the summary's Study days row says how many.</td><td>Nothing, if the days are truly missing. Otherwise add them.</td></tr>
   <tr><td>the panel ends on ..., before the declared end day ...</td><td>The outcome data stop before the study ends, so the analysis covers fewer days and <code>panel_complete</code> is <code>False</code>.</td><td>Rerun once the panel covers the whole study.</td></tr>
   <tr><td>N training days are short for the M-day test window (design)</td><td>The design has little history for the test window it reserves.</td><td>Use at least twice as many training days as test days.</td></tr>
   <tr><td>the history holds N of the M MDE windows (design)</td><td>The panel is too short for every MDE window requested, so the MDE uses fewer, or falls back to one fit.</td><td>Give the design a longer history, or set a lower <code>mde_windows</code>.</td></tr>

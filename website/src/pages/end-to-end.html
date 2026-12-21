@@ -389,7 +389,7 @@ Validity warnings  1</code></pre>
   <tr><th>Declaration or data</th><th>Model input</th><th>Rule</th></tr>
   <tr><td>Geo level and IDs</td><td>panel, <code>geo_var</code></td><td>IDs are strings that match the holdout codes exactly. The panel uses the same geo level as <code>exclusion_geo</code>.</td></tr>
   <tr><td>Outcome</td><td>panel, <code>outcome_var</code></td><td>Daily values per geo, in your own units.</td></tr>
-  <tr><td>Outcome dates</td><td>panel, <code>date_var</code></td><td>An unbroken daily calendar. Duplicate geo-days are rejected, a missing geo-day raises unless <code>zero_fill=True</code>, and a day missing for every geo always raises.</td></tr>
+  <tr><td>Outcome dates</td><td>panel, <code>date_var</code></td><td>A daily calendar. Duplicate geo-days are rejected, a missing geo-day raises unless <code>zero_fill=True</code>, and a day missing for every geo is skipped with a warning.</td></tr>
   <tr><td><code>start_time</code></td><td><code>treatment_ds</code></td><td>The first treated day: the calendar date of <code>start_time</code> in the analysis timezone (US Pacific by default).</td></tr>
   <tr><td><code>end_time</code></td><td><code>post_end_ds</code></td><td>The last post-period day. <code>end_time</code> is exclusive (below).</td></tr>
   <tr><td><code>exclusion_geo</code></td><td><code>holdout_geos</code> and <code>intervention</code></td><td><code>GO_DARK</code> treats the holdout geos and uses the exposed geos as donors; <code>LAUNCH</code> treats the exposed geos and uses the holdout as donors.</td></tr>

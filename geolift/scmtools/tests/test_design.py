@@ -350,7 +350,6 @@ class PanelValidationTest(TestCase):
         cases: list[tuple[pd.DataFrame, type[Exception], str]] = [
             (pd.concat([panel, panel.head(1)]), ValueError, "duplicate unit-date"),
             (panel.drop(index=5), ValueError, "missing unit-date cells"),
-            (panel[panel["ds"] != day], ValueError, "absent for every unit"),
             (
                 panel.assign(ds=panel["ds"] + pd.Timedelta(hours=1)),
                 ValueError,
@@ -475,12 +474,39 @@ class PanelValidationTest(TestCase):
         with self.assertRaisesRegex(TypeError, "zero_fill"):
             _config(panel, zero_fill=1)
 
-    def test_zero_fill_still_rejects_a_day_missing_for_every_unit(self) -> None:
+    def test_skips_a_day_missing_for_every_unit(self) -> None:
         panel = _panel()
+        end = _END + pd.Timedelta(days=1)
+        # A training gap keeps the test block; a test-block gap moves it back.
+        for skipped, evaluation_start in (
+            ("2025-01-11", "2025-02-01"),
+            ("2025-02-04", "2025-01-31"),
+        ):
+            day = pd.Timestamp(skipped)
+            gapped = panel[panel["ds"] != day]
+            message = (
+                f"1 period is absent for every unit and skipped, e.g. ['{skipped}']; "
+                "a window that crosses one spans more calendar time than its "
+                "period count."
+            )
+            for zero_fill in (False, True):
+                with self.subTest(day=day, zero_fill=zero_fill):
+                    with warnings.catch_warnings(record=True) as caught:
+                        warnings.simplefilter("always")
+                        result = design_study(
+                            _config(gapped, evaluation_end_ds=end, zero_fill=zero_fill)
+                        )
+                    texts = [str(w.message) for w in caught]
+                    self.assertEqual(sum(message in text for text in texts), 1)
+                    self.assertFalse(any("unevenly spaced" in text for text in texts))
+                    self.assertIn(message, result.validity_warnings)
+                    self.assertEqual(result.window.available_periods, 37)
+                    self.assertEqual(result.window.training_start, "2025-01-01")
+                    self.assertEqual(result.window.evaluation_start, evaluation_start)
+                    self.assertEqual(result.zero_filled_cells, 0)
         day = _START + pd.Timedelta(days=10)
-
         with self.assertRaisesRegex(ValueError, "absent for every unit"):
-            design_study(_config(panel[panel["ds"] != day], zero_fill=True))
+            design_study(_config(panel[panel["ds"] != day], evaluation_end_ds=day))
 
 
 class HistoryTest(TestCase):

@@ -6,6 +6,8 @@ This suite reads GeoBench by Triple Whale (version 3), designed independently by
 
 The runner downloads `shops.parquet` from the GeoLift GitHub release `triplewhale-geobench-v3` into `~/.cache/geolift/triplewhale-geobench-v3/` and checks its SHA-256 (`cd185b986b8e287b5883c2c05f72fb4886b0d315a575188a87351867781ddfac`); a file with another checksum stops the run. To use a copy you already have, pass `--data PATH`; it gets the same check.
 
+GeoBench is Triple Whale's data, released under the MIT License, Copyright (c) 2026 Triple Whale; the full text is in the repository's [NOTICE](../../../../NOTICE).
+
 ## Run
 
 Reproduce the `tw_sim_v3_neutral` suite in `results/no_library_designs/` (all 20 methods by default):

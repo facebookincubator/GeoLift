@@ -207,11 +207,12 @@ class GeoStudyConfigTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "no geo code"):
             _config(panel)
 
-    def test_rejects_a_day_absent_for_every_geo(self) -> None:
+    def test_skips_a_day_absent_for_every_geo_with_a_warning(self) -> None:
         panel = _panel()
         panel = panel[panel["date"] != pd.Timestamp("2026-09-05")]
-        with self.assertRaisesRegex(ValueError, "absent for every geo"):
-            _config(panel)
+        with self.assertWarnsRegex(SCMToolsWarning, "unevenly spaced"):
+            study = _config(panel)
+        self.assertEqual(len(study.pre_periods), 6)
 
     def test_mixed_known_levels_need_an_opt_in_and_any_string_ids_pass(self) -> None:
         mixed = _panel().replace({"geo": {"com-3": "r-3"}})

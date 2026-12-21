@@ -281,6 +281,28 @@ def _panel_days(panel: pd.DataFrame, date_var: str) -> pd.DatetimeIndex:
     return days
 
 
+def _check_ends(
+    days: pd.DatetimeIndex,
+    first_date: pd.Timestamp | str | None,
+    last_date: pd.Timestamp | str | None,
+) -> pd.DatetimeIndex:
+    """`days` sorted, after checking it starts and ends on `first_date` and
+    `last_date` when they are given."""
+    if not len(days):
+        raise ValueError("the panel has no dates.")
+    days = days.unique().sort_values()
+    for name, expected, actual in (
+        ("first_date", first_date, days[0]),
+        ("last_date", last_date, days[-1]),
+    ):
+        if expected is not None and pd.Timestamp(expected) != actual:
+            raise ValueError(
+                f"the panel's {name.replace('_', ' ')} is "
+                f"{actual.date().isoformat()}, not {pd.Timestamp(expected)}."
+            )
+    return days
+
+
 @_boundary
 def check_daily_calendar(
     days: pd.DatetimeIndex,
@@ -295,18 +317,7 @@ def check_daily_calendar(
         ValueError: A day is absent for every geo, or the panel starts or ends on
             another day.
     """
-    if not len(days):
-        raise ValueError("the panel has no dates.")
-    days = days.unique().sort_values()
-    for name, expected, actual in (
-        ("first_date", first_date, days[0]),
-        ("last_date", last_date, days[-1]),
-    ):
-        if expected is not None and pd.Timestamp(expected) != actual:
-            raise ValueError(
-                f"the panel's {name.replace('_', ' ')} is "
-                f"{actual.date().isoformat()}, not {pd.Timestamp(expected)}."
-            )
+    days = _check_ends(days, first_date, last_date)
     missing = pd.date_range(days[0], days[-1], freq="D").difference(days)
     if len(missing):
         raise ValueError(
@@ -335,8 +346,9 @@ def geo_study_config(
 ) -> StudyConfig:
     """Checks a geo-by-day panel against a study and builds its `StudyConfig`.
 
-    The panel's geo IDs must be exactly the treated and donor geos, and its days
-    must form an unbroken daily calendar. Any string IDs are accepted; IDs that
+    The panel's geo IDs must be exactly the treated and donor geos. A day absent
+    for every geo is skipped with a warning, so the day after it is the next
+    period. Any string IDs are accepted; IDs that
     mix known levels raise unless `allow_mixed_levels`, which warns instead. A geo-day absent for one geo raises unless
     `zero_fill`, which fills a zero outcome and counts the cells in
     `StudyConfig.zero_filled_cells`.
@@ -366,7 +378,7 @@ def geo_study_config(
             a row with no geo code, a
             repeated geo, geos in both or neither arm, panel
             geos that differ
-            from the study's, a broken calendar, or a
+            from the study's, a panel that starts or ends on another day, or a
             `StudyConfig` rule,
             including an absent geo-day without
             `zero_fill`.
@@ -397,9 +409,7 @@ def geo_study_config(
             f"{len(missing)} missing, e.g. {missing[:5]}; {len(extra)} extra, "
             f"e.g. {extra[:5]}."
         )
-    check_daily_calendar(
-        _panel_days(panel, date_var), first_date=first_date, last_date=last_date
-    )
+    _check_ends(_panel_days(panel, date_var), first_date, last_date)
     start = pd.Timestamp(treatment_ds)
     if not isinstance(start, pd.Timestamp):
         raise ValueError(f"`treatment_ds` must be a date; got {treatment_ds!r}.")

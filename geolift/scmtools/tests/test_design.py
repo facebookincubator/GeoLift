@@ -350,7 +350,6 @@ class PanelValidationTest(TestCase):
         cases: list[tuple[pd.DataFrame, type[Exception], str]] = [
             (pd.concat([panel, panel.head(1)]), ValueError, "duplicate unit-date"),
             (panel.drop(index=5), ValueError, "missing unit-date cells"),
-            (panel[panel["ds"] != day], ValueError, "absent for every unit"),
             (
                 panel.assign(ds=panel["ds"] + pd.Timedelta(hours=1)),
                 ValueError,
@@ -475,12 +474,22 @@ class PanelValidationTest(TestCase):
         with self.assertRaisesRegex(TypeError, "zero_fill"):
             _config(panel, zero_fill=1)
 
-    def test_zero_fill_still_rejects_a_day_missing_for_every_unit(self) -> None:
+    def test_skips_a_day_missing_for_every_unit(self) -> None:
         panel = _panel()
         day = _START + pd.Timedelta(days=10)
-
+        gapped = panel[panel["ds"] != day]
+        end = _END + pd.Timedelta(days=1)
+        for zero_fill in (False, True):
+            with self.subTest(zero_fill=zero_fill):
+                with self.assertWarnsRegex(SCMToolsWarning, "unevenly spaced"):
+                    result = design_study(
+                        _config(gapped, evaluation_end_ds=end, zero_fill=zero_fill)
+                    )
+                self.assertEqual(result.window.available_periods, 37)
+                self.assertEqual(result.window.training_start, "2025-01-01")
+                self.assertEqual(result.zero_filled_cells, 0)
         with self.assertRaisesRegex(ValueError, "absent for every unit"):
-            design_study(_config(panel[panel["ds"] != day], zero_fill=True))
+            design_study(_config(gapped, evaluation_end_ds=day))
 
 
 class HistoryTest(TestCase):

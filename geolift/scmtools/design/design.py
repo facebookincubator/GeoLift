@@ -9,7 +9,8 @@ then evaluate the assignment's MDE on a reserved historical block with
 
 The design reads exactly `training_periods` + `test_periods` periods of
 `frequency` ending on `evaluation_end_ds` (default: the last period of any
-non-excluded unit). The training periods drive cost, eligibility and selection;
+non-excluded unit), skipping periods no non-excluded unit has, as the analysis
+does. The training periods drive cost, eligibility and selection;
 the final `test_periods` periods feed only the MDE fit. Other rows are
 validated, never used. Design-stage estimator selection reads training periods
 only.
@@ -288,7 +289,7 @@ class DesignConfig:
             Forced units of `cost_arm` count toward `cost_share`, and
             per-unit size constraints do not apply to them.
         zero_fill: Treat missing unit-periods as zero; a period missing for
-            every unit still raises.
+            every unit is skipped, not filled.
         max_unit_share: Per-unit cap; a unit with at least this share of total
             cost cannot join `cost_arm`.
         min_unit_outcome: Per-unit floor; a unit whose training outcome total is
@@ -1260,11 +1261,36 @@ def _window_rows(
     return rows, filled
 
 
-def _requested_window(config: DesignConfig, end: pd.Timestamp) -> pd.DatetimeIndex:
-    return pd.date_range(
-        end=end,
-        periods=config.training_periods + config.test_periods,
-        freq=_offset(config.frequency),
+def _panel_dates(config: DesignConfig, frame: pd.DataFrame) -> pd.DatetimeIndex:
+    # Periods only an excluded unit has are not available to the design.
+    kept = frame.loc[~frame["unit"].isin(config.excluded_units), "date"]
+    dates = kept if len(kept) else frame["date"]
+    return pd.DatetimeIndex(dates.unique()).sort_values()
+
+
+def _absent_periods(config: DesignConfig, frame: pd.DataFrame) -> pd.DatetimeIndex:
+    """Periods inside the panel's range that no non-excluded unit has."""
+    dates = _panel_dates(config, frame)
+    offset = _offset(config.frequency)
+    return pd.date_range(dates[0], dates[-1], freq=offset).difference(dates)
+
+
+def _periods_ending(
+    config: DesignConfig, frame: pd.DataFrame, end: pd.Timestamp, count: int
+) -> pd.DatetimeIndex:
+    """The `count` periods of `frequency` ending on `end`, skipping absent ones;
+    periods past either end of the panel are kept and count as missing."""
+    absent = _absent_periods(config, frame)
+    offset = _offset(config.frequency)
+    span = pd.date_range(end=end, periods=count + len(absent), freq=offset)
+    return span.difference(absent)[-count:]
+
+
+def _requested_window(
+    config: DesignConfig, frame: pd.DataFrame, end: pd.Timestamp
+) -> pd.DatetimeIndex:
+    return _periods_ending(
+        config, frame, end, config.training_periods + config.test_periods
     )
 
 
@@ -2127,20 +2153,14 @@ def _window_budget(
     training, test = config.training_periods, config.test_periods
     skipped = 0
     if test_end_before is not None:
-        evaluation_start = _requested_window(config, end)[training]
-        gap = (
-            len(
-                pd.date_range(
-                    start=test_end_before,
-                    end=evaluation_start,
-                    freq=_offset(config.frequency),
-                )
-            )
-            - 1
+        evaluation_start = _requested_window(config, frame, end)[training]
+        between = pd.date_range(
+            start=test_end_before, end=evaluation_start, freq=_offset(config.frequency)
         )
+        gap = len(between.difference(_absent_periods(config, frame))) - 1
         skipped = max((gap + test - 1) // test, 0)
     needed = training + (config.mde_windows + skipped) * test
-    span = pd.date_range(end=end, periods=needed, freq=_offset(config.frequency))
+    span = _periods_ending(config, frame, end, needed)
     if config.zero_fill:
         complete = set(frame.loc[~frame["unit"].isin(config.excluded_units), "date"])
     else:
@@ -2359,20 +2379,6 @@ def _short_training_warnings(config: DesignConfig) -> tuple[str, ...]:
     return (message,)
 
 
-def _check_calendar(window: pd.DatetimeIndex, dates: pd.DatetimeIndex) -> int:
-    """Window periods the panel holds. A period absent for every unit inside
-    the panel's range raises; periods past either end are insufficient
-    history."""
-    missing = window.difference(dates)
-    interior = missing[(missing > dates[0]) & (missing < dates[-1])]
-    if len(interior):
-        raise ValueError(
-            f"{len(interior)} periods in the design window are absent for every "
-            f"unit, e.g. {[stamp.isoformat() for stamp in interior[:5]]}."
-        )
-    return len(window) - len(missing)
-
-
 @_boundary
 def design_study(config: DesignConfig) -> DesignResult:
     """Proposes treated and donor units and evaluates the MDE.
@@ -2436,13 +2442,14 @@ def _design_window(
     """The validated frame, the requested window, and how many of the
     window's periods the panel holds."""
     frame = _validated_frame(config)
-    # Periods only an excluded unit has are not available to the design.
-    kept = frame.loc[~frame["unit"].isin(config.excluded_units), "date"]
-    dates = pd.DatetimeIndex((kept if len(kept) else frame["date"]).unique())
-    dates = dates.sort_values()
+    dates = _panel_dates(config, frame)
     end = dates[-1] if config.evaluation_end_ds is None else config.evaluation_end_ds
-    window = _requested_window(config, end)
-    return frame, window, _check_calendar(window, dates)
+    if end in _absent_periods(config, frame):
+        raise ValueError(
+            f"`evaluation_end_ds` {end.isoformat()} is absent for every unit."
+        )
+    window = _requested_window(config, frame, end)
+    return frame, window, len(window.intersection(dates))
 
 
 @dataclass(frozen=True)
@@ -2767,7 +2774,7 @@ def _length_rows(
         used = found.mde_windows_used
         if length != config.test_periods or (used is not None and used > common):
             variant = replace(variant, mde_windows=common)
-            window = _requested_window(variant, end)
+            window = _requested_window(variant, prepared.frame, end)
             window_rows, _ = _window_rows(variant, prepared.frame, window)
             found, notes = _detectability(
                 variant,

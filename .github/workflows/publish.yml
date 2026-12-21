@@ -5,7 +5,9 @@ name: Publish
 # stored in GitHub. One-time setup: on https://pypi.org, add a Trusted
 # Publisher (a pending publisher before the first release) with this
 # repository's owner and name, workflow publish.yml and environment pypi. See
-# https://docs.pypi.org/trusted-publishers/.
+# https://docs.pypi.org/trusted-publishers/. A release whose tag is not `v` plus
+# a final `__version__` (no `.dev` or other suffix) stops before the build, so a
+# dev version or a data release never reaches PyPI.
 
 on:
   release:
@@ -19,6 +21,20 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
+
+      - name: Check the tag names a final version
+        env:
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          version=$(sed -n 's/^__version__ = "\(.*\)"$/\1/p' geolift/scmtools/__init__.py)
+          if ! printf '%s' "$version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'; then
+            echo "::error::__version__ is '$version', not a final release version; nothing is uploaded."
+            exit 1
+          fi
+          if [ "$TAG" != "v$version" ]; then
+            echo "::error::the release tag '$TAG' is not 'v$version'; nothing is uploaded."
+            exit 1
+          fi
 
       - name: Build sdist and wheel
         run: pipx run build

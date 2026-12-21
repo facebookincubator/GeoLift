@@ -47,8 +47,9 @@ from __future__ import annotations
 import importlib
 from typing import TYPE_CHECKING
 
-# The released version; the distribution's `pyproject.toml` reads it.
-__version__ = "1.0.1"
+# The last release, or on `main` the next patch's dev version; the
+# distribution's `pyproject.toml` reads it. Only a maintainer changes it.
+__version__ = "1.0.2.dev0"
 
 # Public name -> the submodule that defines it.
 _EXPORTS: dict[str, str] = {

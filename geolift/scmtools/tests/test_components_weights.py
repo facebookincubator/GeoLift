@@ -1480,3 +1480,26 @@ class ASCHoldoutTest(TestCase):
                 ):
                     reference = select()
                 self.assertEqual(selected, reference)
+
+
+class ConstraintTemplateTest(TestCase):
+    def test_solver_updates_do_not_leak_into_the_next_fit(self) -> None:
+        rng = np.random.default_rng(20)
+        for intercept, ridge, tie in [
+            (True, 0, True),
+            (True, 4, False),
+            (False, 0, False),
+            (True, 0, False),
+        ]:
+            for draw in range(3):
+                block = rng.integers(-2, 3, size=(9, 4 + int(intercept))).astype(float)
+                expected = components__solvers._constraint_matrix(
+                    block, intercept, ridge, tie
+                )
+                actual = components__solvers._constraints(
+                    block, intercept, ridge, tie=tie
+                )
+                with self.subTest(intercept=intercept, ridge=ridge, tie=tie, draw=draw):
+                    np.testing.assert_array_equal(actual.toarray(), expected.toarray())
+                    self.assertEqual(actual.nnz, expected.nnz)
+                actual.data[:] = 99

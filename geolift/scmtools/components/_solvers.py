@@ -21,10 +21,12 @@ based on `regularization_parameter` and `optimization_library`."""
 
 import re
 from contextvars import ContextVar
+from functools import lru_cache
 from typing import Any, List, Literal, Sequence, Tuple
 
 import numpy as np
 import pandas as pd
+from scipy import sparse
 from scipy.optimize import minimize
 from sklearn.linear_model import ElasticNet, Ridge
 from sklearn.model_selection import KFold
@@ -250,6 +252,72 @@ def _clarabel_settings(clarabel: Any) -> Any:
     return settings
 
 
+def _constraint_matrix(
+    block: np.ndarray, intercept: bool, ridge: int, tie: bool
+) -> sparse.csc_matrix:
+    """Assemble the sparse constraints for a simplex fit or its tie-break."""
+    m, width = block.shape
+    n = width - int(intercept)
+    selector = sparse.eye(n, width, k=int(intercept), format="csc")
+    if tie:
+        return sparse.bmat(
+            [
+                [-sparse.eye(n), selector],
+                [None, sparse.csc_matrix(block)],
+                [None, -selector],
+            ],
+            format="csc",
+        )
+
+    rows = [sparse.csc_matrix(block)]
+    if ridge:
+        rows.append(selector)
+    rows.extend([sparse.csc_matrix(selector.sum(axis=0)), -selector, selector])
+    residuals = m + ridge
+    return sparse.hstack(
+        [-sparse.eye(residuals + 1 + 2 * n, residuals), sparse.vstack(rows)],
+        format="csc",
+    )
+
+
+_MAX_CACHED_DESIGN_ENTRIES = 16_384
+
+
+@lru_cache(maxsize=32)
+def _constraint_template(
+    m: int, width: int, intercept: bool, ridge: int, tie: bool
+) -> tuple[sparse.csc_matrix, np.ndarray]:
+    """Cache only the structure. No panel values or solver state are shared."""
+    # A distinct marker locates the dense design block among the 0/+1/-1
+    # coefficients. CSC stores its entries in column-major order.
+    marker = 2.0
+    block = np.full((m, width), marker)
+    template = _constraint_matrix(block, intercept, ridge, tie)
+    template.sort_indices()
+    return template, np.flatnonzero(template.data == marker)
+
+
+def _constraints(
+    block: np.ndarray, intercept: bool, ridge: int, *, tie: bool
+) -> sparse.csc_matrix:
+    # Limit retained memory and preserve sparsity for large panels.
+    if block.size > _MAX_CACHED_DESIGN_ENTRIES:
+        return _constraint_matrix(block, intercept, ridge, tie)
+    template, slots = _constraint_template(*block.shape, intercept, ridge, tie)
+    constraints = template.copy()
+    constraints.data[slots] = block.ravel(order="F")
+    constraints.eliminate_zeros()
+    return constraints
+
+
+def _quadratic_diagonal(values: np.ndarray, unpenalized: int) -> sparse.csc_matrix:
+    """CSC diagonal with trailing zero columns for unpenalized variables."""
+    size = len(values) + unpenalized
+    indices = np.arange(len(values), dtype=np.int32)
+    indptr = np.minimum(np.arange(size + 1, dtype=np.int32), len(values))
+    return sparse.csc_matrix((values, indices, indptr), shape=(size, size))
+
+
 def _direct_simplex(
     y: np.ndarray,
     X: np.ndarray,
@@ -269,31 +337,21 @@ def _direct_simplex(
         clarabel = _import_clarabel()
     except ImportError:
         return None
-    from scipy import sparse
 
     m, n = X.shape
     design = np.column_stack((np.ones(m), X)) if intercept else X
     width = design.shape[1]
     ridge = n if path is not None or penalty > 0 else 0
-    selector = sparse.eye(n, width, k=int(intercept), format="csc")
-    rows = [-sparse.csc_matrix(design)]
-    if ridge:
-        rows.append(selector)
-    rows.extend([sparse.csc_matrix(selector.sum(axis=0)), -selector, selector])
-    constraints = sparse.hstack(
-        [-sparse.eye(m + ridge + 1 + 2 * n, m + ridge), sparse.vstack(rows)],
-        format="csc",
-    )
+    constraints = _constraints(-design, intercept, ridge, tie=False)
     rhs = np.concatenate((-y, np.zeros(ridge), [1.0], np.zeros(n), np.ones(n)))
     diagonal = np.concatenate(
         (
             np.full(m, 2.0),
             np.full(ridge, 2.0 if path is not None else 2 * penalty),
-            np.zeros(width),
         )
     )
-    P = sparse.diags(diagonal, format="csc")
-    q = np.zeros(len(diagonal))
+    P = _quadratic_diagonal(diagonal, width)
+    q = np.zeros(len(diagonal) + width)
     cones = [clarabel.ZeroConeT(m + ridge + 1), clarabel.NonnegativeConeT(2 * n)]
     settings = _clarabel_settings(clarabel)
     results = []
@@ -427,21 +485,12 @@ def _direct_min_norm(rows: np.ndarray, weights: np.ndarray) -> np.ndarray | None
     for the quadratic objective. Hold each independent fitted direction fixed.
     """
     clarabel = _import_clarabel()
-    from scipy import sparse
 
     rank, width = rows.shape
     n = width - 1
-    selector = sparse.eye(n, width, k=1, format="csc")
-    constraints = sparse.bmat(
-        [
-            [-sparse.eye(n), selector],
-            [None, sparse.csc_matrix(rows)],
-            [None, -selector],
-        ],
-        format="csc",
-    )
+    constraints = _constraints(rows, intercept=True, ridge=0, tie=True)
     rhs = np.concatenate((np.zeros(n), rows @ weights, np.zeros(n)))
-    P = sparse.diags(np.r_[np.full(n, 2.0), np.zeros(width)], format="csc")
+    P = _quadratic_diagonal(np.full(n, 2.0), width)
     cones = [clarabel.ZeroConeT(n + rank), clarabel.NonnegativeConeT(n)]
     try:
         solution = clarabel.DefaultSolver(
@@ -461,8 +510,8 @@ def _direct_min_norm(rows: np.ndarray, weights: np.ndarray) -> np.ndarray | None
 
 
 def _min_norm_among_ties(
-    y: pd.Series,
-    X: pd.DataFrame,
+    y: pd.Series | np.ndarray,
+    X: pd.DataFrame | np.ndarray,
     weights: np.ndarray,
     fit_intercept: bool = True,
     *,
@@ -484,7 +533,7 @@ def _min_norm_among_ties(
         NumericalError: every solver fails."""
     import cvxpy as cp
 
-    y_arr, X_arr = y.to_numpy(dtype=float), X.to_numpy(dtype=float)
+    y_arr, X_arr = np.asarray(y, dtype=float), np.asarray(X, dtype=float)
     if fit_intercept:
         residual = y_arr - weights[0] - X_arr @ weights[1:]
     else:

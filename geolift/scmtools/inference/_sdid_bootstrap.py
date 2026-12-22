@@ -49,11 +49,7 @@ def _learned_weights(y: np.ndarray, X: np.ndarray, penalty: float) -> np.ndarray
     fit = _direct_simplex(y, X, intercept=True, penalty=penalty)
     if fit is None:
         return None
-    weights = fit[0]
-    if _is_exact_fit(y, y - weights[0] - X @ weights[1:]):
-        weights = _min_norm_among_ties(
-            pd.Series(y), pd.DataFrame(X), weights, direct=True
-        )
+    weights = _min_norm_among_ties(y, X, fit[0], direct=True)
     return weights[1:] / weights[1:].sum()
 
 

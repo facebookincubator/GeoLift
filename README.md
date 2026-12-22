@@ -13,7 +13,7 @@ pip install geolift            # design, study submission, analysis and plots
 pip install "geolift[plots]"   # also save plots as image files
 ```
 
-GeoLift is tested on Python 3.11 to 3.14. On Python 3.15, installing builds cvxpy and osqp from source until they publish Python 3.15 wheels. Submitting a study needs no other package: GeoLift calls the Study Declaration API over HTTPS with the Python standard library. On macOS with Python from python.org, first run `Install Certificates.command` once, from your version's folder in `/Applications` (for example `/Applications/Python 3.14/`); otherwise submitting fails with `CERTIFICATE_VERIFY_FAILED`.
+GeoLift is tested on Python 3.11 to 3.14. On Python 3.15, installing builds osqp and qdldl from source until they publish Python 3.15 wheels. Submitting a study needs no other package: GeoLift calls the Study Declaration API over HTTPS with the Python standard library. On macOS with Python from python.org, first run `Install Certificates.command` once, from your version's folder in `/Applications` (for example `/Applications/Python 3.14/`); otherwise submitting fails with `CERTIFICATE_VERIFY_FAILED`.
 
 ## Quickstart
 

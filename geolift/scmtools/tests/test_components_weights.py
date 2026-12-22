@@ -419,7 +419,7 @@ class MSPEWeightEstimatorMinNormTiesTest(TestCase):
         cp.Problem(cp.Minimize(cp.sum_squares(w)), exact_fit).solve(solver="CLARABEL")
         assert b.value is not None and w.value is not None
         np.testing.assert_allclose(
-            weights.to_numpy(), np.concatenate([[b.value], w.value]), atol=1e-6
+            weights.to_numpy(), np.append(b.value, w.value), atol=1e-6
         )
 
     def test_ties_are_broken_without_an_intercept(self) -> None:
@@ -440,7 +440,7 @@ class MSPEWeightEstimatorMinNormTiesTest(TestCase):
         ]
         cp.Problem(cp.Minimize(cp.sum_squares(w)), exact_fit).solve(solver="CLARABEL")
         assert w.value is not None
-        np.testing.assert_allclose(weights, w.value, atol=1e-6)
+        np.testing.assert_allclose(weights, np.asarray(w.value), atol=1e-6)
 
     def test_round_off_scale_singular_value_does_not_count_toward_rank(self) -> None:
         """A row equal to a constant times all-ones duplicates the weight-sum row;

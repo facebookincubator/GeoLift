@@ -1671,7 +1671,7 @@ class TimeWeightMinNormTest(TestCase):
         cp.Problem(cp.Minimize(cp.sum_squares(lam)), exact_fit).solve(solver="CLARABEL")
         assert lam.value is not None
         np.testing.assert_allclose(
-            self._time_weights("cvxpy"), lam.value, rtol=0, atol=1e-6
+            self._time_weights("cvxpy"), np.asarray(lam.value), rtol=0, atol=1e-6
         )
 
     def test_time_weights_do_not_depend_on_the_solver(self) -> None:

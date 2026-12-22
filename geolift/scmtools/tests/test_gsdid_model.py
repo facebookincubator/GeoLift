@@ -17,7 +17,7 @@ from parameterized import parameterized
 
 from .. import GSDIDModel
 from ..configs import StudyConfig
-from ..inference import _sdid_bootstrap
+from ..inference import _sdid_bootstrap, _sdid_resampling
 from ..inference.bootstrap import BootstrapInference, frozen_penalty_effects
 from ..inference.config import Bootstrap, Jackknife, Placebo
 from ..methods import _gsdid_correction as gsdid_correction, _sdid_estimation, asc_model
@@ -600,3 +600,42 @@ class RidgeLeaveOneOutTest(TestCase):
                     errors.append((y[i] - mean - (X[i] - center) @ beta) ** 2)
                 self.assertAlmostEqual(path.errors_mean[j], np.mean(errors))
                 self.assertAlmostEqual(path.errors_se[j], np.std(errors) / np.sqrt(n))
+
+
+class PlaceboRefitTest(TestCase):
+    def test_direct_frames_match_block_refits(self) -> None:
+        for cls in (SDIDModel, GSDIDModel):
+            for learned in (False, True):
+                model = cls(use_time_weights=learned, **_QUIET).fit(study=_study())
+                for size, penalty in [(1, None), (2, 0.0), (3, 0.2)]:
+                    with self.subTest(cls=cls, learned=learned, size=size):
+                        subset = model.donor_columns[:size]
+                        model.placebo_unit_regularization_parameter = penalty
+                        model._fast_resample = False
+                        expected = model._refit_with_pseudo_treated(subset)
+                        model._fast_resample = True
+                        with patch.object(
+                            model, "_refit_block", side_effect=AssertionError
+                        ):
+                            actual = model._refit_with_pseudo_treated(subset)
+                        for key in (KEY_OBSERVED, KEY_PREDICTED, KEY_ESTIMATED_EFFECTS):
+                            pd.testing.assert_frame_equal(
+                                actual[key], expected[key], atol=1e-7, rtol=1e-7
+                            )
+
+    def test_failed_direct_solve_retries_same_subset(self) -> None:
+        model = SDIDModel(**_QUIET).fit(study=_study())
+        subset = model.donor_columns[:2]
+        with (
+            patch.object(
+                _sdid_resampling, "_direct_simplex", return_value=None
+            ) as solve,
+            patch.object(model, "_refit_block", wraps=model._refit_block) as fallback,
+        ):
+            model._refit_with_pseudo_treated(subset)
+        solve.assert_called_once()
+        fallback.assert_called_once()
+        self.assertEqual(fallback.call_args.kwargs["treated_source_units"], subset)
+        self.assertEqual(
+            fallback.call_args.kwargs["donor_source_units"], model.donor_columns[2:]
+        )

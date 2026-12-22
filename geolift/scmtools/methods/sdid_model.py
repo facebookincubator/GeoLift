@@ -16,6 +16,7 @@ from ..components import CounterfactualBuilder, WeightedTWFEEstimator
 from ..components._solvers import final_solver, start_weight_record
 from ..configs import _MODEL_DEFAULT, ModelConfig
 from ..exceptions import _boundary, SCMToolsWarning
+from ..inference._sdid_resampling import placebo_refit
 from ..inference.config import InferenceSpec, resolve_inference
 from ..utils.constants import (
     CITails,
@@ -83,10 +84,10 @@ class SDIDModel(_StudyFitMixin, _SDIDEstimation, _SDIDPlots):
             which wins over the default.
         n_jobs: Most inference worker processes; None sizes the pool
             automatically and 1 runs inference in this process. See `SCMBase`.
-        fast_resample: Use cached rows and, for a frozen unit penalty
-            and no covariates, compute bootstrap effects directly from the
-            panel with either time-weight choice. False requests full refits. Numerical solvers can
-            differ slightly within tolerance.
+        fast_resample: Use cached rows and, on eligible panels without
+            covariates, compute placebo paths and frozen-penalty bootstrap
+            effects directly from the wide panel. False requests full refits.
+            Numerical solvers can differ slightly within tolerance.
         use_time_weights: Estimate the time weights; False uses uniform
             `1/T_pre` weights with a zero intercept.
 
@@ -209,8 +210,7 @@ class SDIDModel(_StudyFitMixin, _SDIDEstimation, _SDIDPlots):
         # When False, skip the SDiD time-weight estimation stage entirely and use
         # uniform 1/T_pre pre-period weights (zero intercept). Consumed in `_runSDID`;
         # forwarded by GSDIDModel (its ridge correction then reads
-        # the uniform λ too). Every inference/backdating refit routes back through
-        # `_runSDID`, so the setting propagates without per-path handling.
+        # the uniform λ too). Direct resampling fits honor this flag as well.
         self.use_time_weights = validate_bool("use_time_weights", use_time_weights)
         # Lazy cache for `fast_resample`: {unit_id -> its long-panel rows}. Guarded by a LIVE reference
         # to the exact long frame it was built from (`_long_by_unit_frame`, compared with `is`) plus the
@@ -532,9 +532,14 @@ class SDIDModel(_StudyFitMixin, _SDIDEstimation, _SDIDPlots):
                 "SDIDModel does not support `include_treated_as_donor=True` "
                 "(permutation-style donor-pool semantics)."
             )
+        donors = [x for x in self.donor_columns if x not in donor_subset]
+        if self._fast_resample:
+            result = placebo_refit(self, donor_subset, donors)
+            if result is not None:
+                return result
         return self._refit_block(
             treated_source_units=donor_subset,
-            donor_source_units=[x for x in self.donor_columns if x not in donor_subset],
+            donor_source_units=donors,
             normalization_parameters=self.treated_normalization,
             unit_regularization_parameter=self.placebo_unit_regularization_parameter,
         )

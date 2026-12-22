@@ -175,6 +175,40 @@ class _SDIDEstimation(_SDIDInference):
             weight_type=weight_type,
         )
 
+    def _unit_penalty(
+        self,
+        pre: pd.DataFrame,
+        treated: list[str],
+        donors: list[str],
+        n_post: int,
+        supplied: float | None,
+        *,
+        verbose: bool,
+    ) -> float:
+        """Use the supplied or warm-start penalty, then the default or its CV refinement."""
+        if supplied is not None:
+            return supplied
+        if self._warm_start_unit_regularization_parameter is not None:
+            return self._warm_start_unit_regularization_parameter
+        default = _get_sdid_regularization_parameter(pre, donors, len(treated), n_post)
+        if not self.cv_for_regularization:
+            return default
+        selected = _runCVforUnitRegularization(
+            y=pre[treated],
+            X=pre[donors],
+            default_regularization_parameter=default,
+            weight_estimator=self._build_weight_estimator(
+                weight_type="Donor", print_weights=False
+            ),
+        )
+        vprint(
+            f"Unit Regularization Parameter (after CV): {selected:.3f} (from default: {default:.3f})",
+            verbose=verbose,
+        )
+        # The penalty CV's solves are not the main fit's weights.
+        start_weight_record()
+        return selected
+
     def _runSDID(
         self,
         df_all_periods: pd.DataFrame,
@@ -255,37 +289,16 @@ class _SDIDEstimation(_SDIDInference):
         )
         results[KEY_OBSERVED].columns = [TREATED_COL]
 
-        if unit_regularization_parameter is None:
-            unit_regularization_parameter = (
-                self._warm_start_unit_regularization_parameter
-            )
         if unit_weights is None:
-            if unit_regularization_parameter is None:
-                results[KEY_UNIT_REG_PARAM] = _get_sdid_regularization_parameter(
-                    df_pre_period=df_pre_period.iloc[:n_pre_outcome],
-                    donor_columns=donor_columns,
-                    n_treated_units=n_treated_units,
-                    t_treatment_periods=t_treatment_periods,
-                )
-                if self.cv_for_regularization:
-                    default_param = results[KEY_UNIT_REG_PARAM]
-                    # Its time split must not reach the stacked covariate rows.
-                    results[KEY_UNIT_REG_PARAM] = _runCVforUnitRegularization(
-                        y=df_pre_period[treated_columns].iloc[:n_pre_outcome],
-                        X=df_pre_period[donor_columns].iloc[:n_pre_outcome],
-                        default_regularization_parameter=default_param,
-                        weight_estimator=self._build_weight_estimator(
-                            weight_type="Donor", print_weights=False
-                        ),
-                    )
-                    vprint(
-                        f"Unit Regularization Parameter (after CV): {results[KEY_UNIT_REG_PARAM]:.3f} (from default: {default_param:.3f})",
-                        verbose=verbose,
-                    )
-                    # The penalty CV's solves are not the main fit's weights.
-                    start_weight_record()
-            else:
-                results[KEY_UNIT_REG_PARAM] = unit_regularization_parameter
+            # Keep stacked covariates out of the penalty's time split.
+            results[KEY_UNIT_REG_PARAM] = self._unit_penalty(
+                df_pre_period.iloc[:n_pre_outcome],
+                treated_columns,
+                donor_columns,
+                t_treatment_periods,
+                unit_regularization_parameter,
+                verbose=verbose,
+            )
 
             # SDID's caller-side scaling: regularization_parameter = X.shape[0] * zeta**2.
             X_donors = df_pre_period[donor_columns]

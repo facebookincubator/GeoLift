@@ -15,13 +15,12 @@ import pandas as pd
 
 from ..components._solvers import (
     _active_simplex,
-    _direct_simplex,
     _is_exact_fit,
-    _min_norm_among_ties,
     _solve_ridge_augmentation,
 )
 from ..exceptions import NumericalError
 from ..utils.constants import NORM_STD
+from ._sdid_resampling import _learned_weights, _time_weights
 
 if TYPE_CHECKING:
     from ..methods.base import SCMBase
@@ -42,15 +41,6 @@ def _simplex_weights(y: np.ndarray, X: np.ndarray, penalty: float) -> np.ndarray
     if weights is None or _is_exact_fit(target, target - centered @ weights):
         return None  # Retain the model's minimum-norm tie breaking.
     return weights
-
-
-def _learned_weights(y: np.ndarray, X: np.ndarray, penalty: float) -> np.ndarray | None:
-    """Preserve the estimator's solver and minimum-norm choice on flat fits."""
-    fit = _direct_simplex(y, X, intercept=True, penalty=penalty)
-    if fit is None:
-        return None
-    weights = _min_norm_among_ties(y, X, fit[0], direct=True)
-    return weights[1:] / weights[1:].sum()
 
 
 def frozen_penalty_effects(
@@ -113,13 +103,7 @@ def frozen_penalty_effects(
                 weights = _learned_weights(y, X, penalty)
                 if weights is None:
                     return None
-                # Each occurrence contributes to both the scale and the fit.
-                # Fit on donor rows with their pre-period means removed.
-                means = X.mean(axis=0)
-                zeta = 1e-6 * np.diff(X, axis=0).std()
-                time = _learned_weights(
-                    post[d] - means, X.T - means[:, None], len(d) * zeta**2
-                )
+                time = _time_weights(X, post[d])
                 if time is None:
                     return None
                 changes = post - time @ pre

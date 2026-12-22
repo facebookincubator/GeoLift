@@ -652,7 +652,7 @@ class DIDModel(_StudyFitMixin, SCMToolsModel):
             labels=labels,
         )
 
-        vprint("EVENT STUDY RESULTS...")
+        vprint("EVENT STUDY RESULTS...", verbose=self.verbose)
         plot_module(style).plot_event_study_results(
             # pyrefly: ignore [bad-argument-type]
             effects=self.event_study_results,

@@ -662,7 +662,7 @@ class SCMBase(_SCMInferenceMixin, _SCMRefitHooks, SCMToolsModel, ABC):
         style: PlotStyle = "classic",
     ) -> None:
         """Plot observed vs. counterfactual for the main estimation."""
-        vprint("MAIN RESULTS...")
+        vprint("MAIN RESULTS...", verbose=self.verbose)
         extra: dict[str, Any] = (
             {"date_weights": date_weights} if date_weights is not None else {}
         )
@@ -721,7 +721,7 @@ class SCMBase(_SCMInferenceMixin, _SCMRefitHooks, SCMToolsModel, ABC):
         if not self.backdating_results:
             return
 
-        vprint("BACKDATING RESULTS...")
+        vprint("BACKDATING RESULTS...", verbose=self.verbose)
         backdating_cis = self.backdating_results[KEY_ESTIMATED_EFFECTS].drop(
             columns=[TREATED_COL]
         )
@@ -785,7 +785,7 @@ class SCMBase(_SCMInferenceMixin, _SCMRefitHooks, SCMToolsModel, ABC):
         if not self.placebo_results:
             return
 
-        vprint("PLACEBO ANALYSIS RESULTS...")
+        vprint("PLACEBO ANALYSIS RESULTS...", verbose=self.verbose)
         module = plot_module(style)
         # Only the GeoLift placebo plot draws the treated gap beside the donors.
         treated: dict[str, Any] = (

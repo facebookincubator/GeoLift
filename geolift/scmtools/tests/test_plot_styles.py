@@ -45,7 +45,7 @@ from ..utils.constants import (
     RELATIVE_EFFECT,
     TREATED_COL,
 )
-from ..utils.main import today
+from ..utils.main import REPORT_LOGGER_NAME, today
 
 _START = pd.Timestamp("2024-01-01")
 _TREATMENT_DS = cast(pd.Timestamp, _START + pd.Timedelta(days=10))
@@ -145,6 +145,35 @@ class GeoLiftStyleRenderTest(TestCase):
         with self.assertRaisesRegex(ValueError, "`style` must be one of"):
             # pyrefly: ignore [bad-argument-type]
             model.plot_raw_trends_of_weighted_units(style="fancy", show_figure=False)
+
+
+class QuietPlotTest(TestCase):
+    """`plot` prints its section headers only when the model is verbose."""
+
+    def test_a_quiet_model_plots_without_printing(self) -> None:
+        for name, model in (
+            ("SC", SCModel(verbose=False).fit(study=_study(1))),
+            ("SDID", SDIDModel(verbose=False, inference=[]).fit(study=_study(2))),
+            ("DID", DIDModel(verbose=False).fit(study=_study(2))),
+            (
+                "StaggeredDID",
+                StaggeredDIDModel(verbose=False, bootstrap_iterations=5).fit(
+                    study=_staggered_study()
+                ),
+            ),
+        ):
+            with (
+                self.subTest(model=name),
+                self.assertNoLogs(REPORT_LOGGER_NAME, "INFO"),
+            ):
+                model.plot(show_figures=False, save_figures=False)
+
+    def test_a_verbose_model_prints_the_section_headers(self) -> None:
+        model = SCModel(verbose=False).fit(study=_study(1))
+        model.verbose = True
+        with self.assertLogs(REPORT_LOGGER_NAME, "INFO") as logs:
+            model.plot(show_figures=False, save_figures=False)
+        self.assertIn("MAIN RESULTS...", "\n".join(logs.output))
 
 
 class CumulativeCaptionTest(TestCase):

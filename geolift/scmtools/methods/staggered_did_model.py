@@ -815,7 +815,7 @@ class StaggeredDIDModel(SCMToolsModel):
             labels=labels,
         )
 
-        vprint("EVENT STUDY RESULTS...")
+        vprint("EVENT STUDY RESULTS...", verbose=self.verbose)
         plot_module(style).plot_event_study_results(
             effects=self.event_study_results[KEY_ESTIMATED_EFFECTS],
             treatment_ds=0,

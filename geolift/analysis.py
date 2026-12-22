@@ -714,6 +714,9 @@ def _select_estimator(
     )
     with warnings.catch_warnings(record=True) as caught, report:
         warnings.simplefilter("always")
+        # Each fold's study repeats the engine's gap warning; the analysis
+        # names the skipped days once.
+        warnings.filterwarnings("ignore", ".*unevenly spaced", SCMToolsWarning)
         # The final fit below provides diagnostics. This model only verifies
         # that the winning candidate fits the full study.
         cv = select_estimator_by_cv(

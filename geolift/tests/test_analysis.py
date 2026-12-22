@@ -1507,6 +1507,24 @@ class SummaryTest(unittest.TestCase):
         )
         self.assertIn("Validity warnings  1", lines)
 
+    def test_a_day_absent_for_every_geo_warns_once_under_selection(self) -> None:
+        holdout = _GEOS[:3]
+        panel = _panel(_HISTORY_DAYS + _STUDY_DAYS, planted=holdout, effect=-10.0)
+        panel = panel[panel["ds"] != pd.Timestamp("2026-02-01")]
+        settings = _settings(Intervention.GO_DARK, holdout, _specification(None))
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            analysis = _analyze(settings, _GEOS[3:], panel)
+        raised = [str(w.message) for w in caught]
+        self.assertEqual(analysis.estimator_source, "selected")
+        self.assertEqual(
+            sum("absent for every geo" in text for text in raised), 1, raised
+        )
+        self.assertFalse(any("unevenly spaced" in text for text in raised))
+        self.assertFalse(
+            any("unevenly spaced" in text for text in analysis.validity_warnings)
+        )
+
     def test_an_aggregated_fit_says_how_in_its_own_row(self) -> None:
         holdout = _GEOS[:3]
         panel = _panel(_HISTORY_DAYS + _STUDY_DAYS, planted=holdout, effect=-10.0)

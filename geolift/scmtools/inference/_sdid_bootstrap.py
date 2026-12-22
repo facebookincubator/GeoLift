@@ -14,6 +14,7 @@ import numpy as np
 import pandas as pd
 
 from ..components._solvers import (
+    _active_simplex,
     _direct_simplex,
     _is_exact_fit,
     _min_norm_among_ties,
@@ -37,32 +38,10 @@ def _simplex_weights(y: np.ndarray, X: np.ndarray, penalty: float) -> np.ndarray
     target = y - y.mean()
     gram = centered.T @ centered + penalty * np.eye(X.shape[1])
     rhs = centered.T @ target
-    if np.linalg.cond(gram) > 1e10:
-        return None
-    active = np.ones(len(rhs), dtype=bool)
-    tolerance = 1e-10 * max(np.max(np.abs(gram)), np.max(np.abs(rhs)))
-    for _ in range(12):
-        system = gram[active][:, active]
-        targets = np.column_stack((rhs[active], np.ones(len(system))))
-        z = np.linalg.solve(system, targets)
-        multiplier = (z[:, 0].sum() - 1) / z[:, 1].sum()
-        weights = np.zeros(len(rhs))
-        weights[active] = z[:, 0] - multiplier * z[:, 1]
-        if not np.isfinite(weights).all() or abs(weights.sum() - 1) > 1e-10:
-            return None
-        if weights.min() < 0:
-            active[weights < 0] = False
-            continue
-        gradient = gram @ weights - rhs + multiplier
-        if np.max(np.abs(gradient[active])) > tolerance:
-            return None
-        if np.any(gradient < -tolerance):
-            active[gradient < -tolerance] = True
-            continue
-        if _is_exact_fit(target, target - centered @ weights):
-            return None  # Retain the model's minimum-norm tie breaking.
-        return weights
-    return None
+    weights = _active_simplex(gram, rhs)
+    if weights is None or _is_exact_fit(target, target - centered @ weights):
+        return None  # Retain the model's minimum-norm tie breaking.
+    return weights
 
 
 def _learned_weights(y: np.ndarray, X: np.ndarray, penalty: float) -> np.ndarray | None:

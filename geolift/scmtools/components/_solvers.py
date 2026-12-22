@@ -985,6 +985,60 @@ def _generate_aug_lambdas(
     return lambda_max * (scaler ** np.array(range(n_lambda)))
 
 
+def _active_simplex(
+    gram: np.ndarray, rhs: np.ndarray, support: np.ndarray | None = None
+) -> np.ndarray | None:
+    """Solve a strictly convex simplex QP, or decline an unsafe solution.
+
+    On each support solve for the equality multiplier, remove negative
+    weights and restore excluded coordinates with negative reduced gradient.
+    Accept only a feasible point satisfying the KKT conditions. A warm start
+    changes the first support only.
+    """
+    if np.linalg.cond(gram) > 1e10:
+        return None
+    active = np.ones(len(rhs), dtype=bool) if support is None else support.copy()
+    tolerance = 1e-10 * max(np.max(np.abs(gram)), np.max(np.abs(rhs)))
+    for _ in range(12):
+        system = gram[active][:, active]
+        targets = np.column_stack((rhs[active], np.ones(len(system))))
+        z = np.linalg.solve(system, targets)
+        multiplier = (z[:, 0].sum() - 1) / z[:, 1].sum()
+        weights = np.zeros(len(rhs))
+        weights[active] = z[:, 0] - multiplier * z[:, 1]
+        if not np.isfinite(weights).all() or abs(weights.sum() - 1) > 1e-10:
+            return None
+        if weights.min() < 0:
+            active[weights < 0] = False
+            continue
+        gradient = gram @ weights - rhs + multiplier
+        if np.max(np.abs(gradient[active])) > tolerance:
+            return None
+        if np.any(gradient < -tolerance):
+            active[gradient < -tolerance] = True
+            continue
+        return weights
+    return None
+
+
+def _asc_anchor(
+    y: np.ndarray, X: np.ndarray, support: np.ndarray | None
+) -> np.ndarray | None:
+    """Use the sum constraint to subtract y before forming the Gram matrix."""
+    if X.shape[0] < X.shape[1]:
+        return None
+    residuals = X - y[:, None]
+    try:
+        weights = _active_simplex(
+            residuals.T @ residuals, np.zeros(X.shape[1]), support
+        )
+    except np.linalg.LinAlgError:
+        return None
+    if weights is None or _is_exact_fit(y, y - X @ weights):
+        return None
+    return weights
+
+
 def _cross_validate_aug_lambda(
     y: pd.Series,
     X: pd.DataFrame,
@@ -996,56 +1050,65 @@ def _cross_validate_aug_lambda(
     n_outcome_rows: int | None = None,
     min_norm_ties: bool = False,
 ) -> float:
-    """Leave-one-period-out CV over the ridge `lambdas` on the donor-centered
-    system; return the selected lambda (1-SE rule when `min_1se`). Each holdout
-    refits the classic SC weights on the training periods, then scores
-    `W_sc + ridge(lambda)` on the held-out period. With `demean_folds`, unit
-    fixed effects are fit within each fold: every unit's training-period mean
-    is subtracted from its training and held-out rows, so the held-out periods
-    never inform the means. `n_outcome_rows` marks the first rows as outcome
-    periods above stacked covariate rows; the fold means and the subtraction
-    then cover outcome rows only, covariate rows keep their levels, and only
-    outcome periods are held out.
+    """Select the ridge penalty by holding out contiguous outcome periods.
 
-    Raises:
-        ValueError: `holdout_len` is not below `n_outcome_rows`, the outcome-row
-            counterpart of `HoldoutSplitter`'s row-count check."""
-    if n_outcome_rows is not None:
-        if holdout_len >= n_outcome_rows:
-            raise ValueError(
-                f"`holdout_len` ({holdout_len}) must be less than `n_outcome_rows` "
-                f"({n_outcome_rows}): CV holds out outcome periods only."
-            )
-        y, X = y.reset_index(drop=True), X.reset_index(drop=True)
-    res = []
-    for X_t, X_v, y_t, y_v in HoldoutSplitter(X, y, holdout_len=holdout_len):
-        if n_outcome_rows is not None and X_v.index.max() >= n_outcome_rows:
-            continue
-        if demean_folds and n_outcome_rows is not None:
-            y_t, y_v, X_t, X_v = _demean_fold_outcome_rows(
-                y_t, y_v, X_t, X_v, n_outcome_rows
-            )
-        elif demean_folds:
-            y_mean, x_mean = y_t.mean(), X_t.mean()
-            y_t, y_v, X_t, X_v = y_t - y_mean, y_v - y_mean, X_t - x_mean, X_v - x_mean
-        w_sc = _solve_mspe_cvxpy(
-            y=y_t,
-            X=X_t,
-            fit_intercept=False,
-            non_negative_weights=non_negative_weights,
-            sum_to_one_weights=True,
-            regularization_parameter=0.0,
+    Each fold fits synthetic control weights on the training rows and scores
+    the ridge adjustments on the holdout. When demeaning, use training outcome
+    means for both sets. Stacked covariates always stay in training at their
+    original levels. With `min_1se`, apply the one-standard-error rule.
+    """
+    if n_outcome_rows is not None and holdout_len >= n_outcome_rows:
+        raise ValueError(
+            f"`holdout_len` ({holdout_len}) must be less than `n_outcome_rows` "
+            f"({n_outcome_rows}): CV holds out outcome periods only."
         )
-        if min_norm_ties:
-            w_sc = _min_norm_among_ties(y_t, X_t, w_sc, fit_intercept=False)
-        weights = w_sc + _ridge_path(y_t.to_numpy(), X_t.to_numpy(), w_sc, lambdas)
-        errors = y_v.to_numpy()[:, None] - X_v.to_numpy() @ weights.T
-        res.append((errors**2).sum(axis=0))
-    arr = np.array(res)
+    splits = HoldoutSplitter(X, y, holdout_len=holdout_len)
+    outcomes = len(y) if n_outcome_rows is None else n_outcome_rows
+    training_outcomes = slice(0, outcomes - holdout_len)
+    design = X.to_numpy(dtype=float)
+    target = y.to_numpy(dtype=float)
+    support = None
+    fold_errors = []
+    for held in splits.holdout_slices():
+        if held.stop > outcomes:
+            break
+        keep = np.ones(len(y), dtype=bool)
+        keep[held] = False
+        X_train, X_holdout = design[keep], design[held]
+        y_train, y_holdout = target[keep], target[held]
+        if demean_folds:
+            x_mean = X_train[training_outcomes].mean(axis=0)
+            y_mean = y_train[training_outcomes].mean()
+            X_train[training_outcomes] -= x_mean
+            y_train[training_outcomes] -= y_mean
+            X_holdout = X_holdout - x_mean
+            y_holdout = y_holdout - y_mean
+
+        w_sc = _asc_anchor(y_train, X_train, support) if non_negative_weights else None
+        if w_sc is None:
+            support = None
+            series, frame = pd.Series(y_train), pd.DataFrame(X_train)
+            w_sc = _solve_mspe_cvxpy(
+                y=series,
+                X=frame,
+                fit_intercept=False,
+                non_negative_weights=non_negative_weights,
+                sum_to_one_weights=True,
+                regularization_parameter=0.0,
+            )
+            if min_norm_ties:
+                w_sc = _min_norm_among_ties(series, frame, w_sc, fit_intercept=False)
+        else:
+            support = w_sc > 0
+
+        weights = w_sc + _ridge_path(y_train, X_train, w_sc, lambdas)
+        errors = y_holdout[:, None] - X_holdout @ weights.T
+        fold_errors.append((errors**2).sum(axis=0))
+    losses = np.array(fold_errors)
     return CrossValidationResult(
         lambdas=lambdas,
-        errors_mean=arr.mean(axis=0),
-        errors_se=arr.std(axis=0) / np.sqrt(len(res)),
+        errors_mean=losses.mean(axis=0),
+        errors_se=losses.std(axis=0) / np.sqrt(len(fold_errors)),
     ).best_lambda(min_1se)
 
 
@@ -1061,28 +1124,6 @@ def _demean_outcome_rows(
     y_c.iloc[:n_outcome_rows] -= y_mean
     X_c.iloc[:n_outcome_rows] -= x_mean
     return y_c, X_c, y_mean, x_mean
-
-
-def _demean_fold_outcome_rows(
-    y_t: pd.Series,
-    y_v: pd.Series,
-    X_t: pd.DataFrame,
-    X_v: pd.DataFrame,
-    n_outcome_rows: int,
-) -> tuple[pd.Series, pd.Series, pd.DataFrame, pd.DataFrame]:
-    """A CV fold with the training rows' outcome-row means subtracted from the
-    outcome rows (positions below `n_outcome_rows`) of its training and held-out
-    rows; covariate rows keep their levels."""
-    out_t = np.asarray(X_t.index < n_outcome_rows)
-    out_v = np.asarray(X_v.index < n_outcome_rows)
-    y_mean = float(y_t[out_t].mean())
-    x_mean = X_t[out_t].mean().to_numpy()
-    return (
-        y_t - y_mean * out_t,
-        y_v - y_mean * out_v,
-        X_t - np.outer(out_t, x_mean),
-        X_v - np.outer(out_v, x_mean),
-    )
 
 
 def _solve_augmented_sc(

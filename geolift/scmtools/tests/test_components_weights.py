@@ -13,6 +13,7 @@ the main fits do not reach."""
 
 import io
 from contextlib import redirect_stdout
+from functools import partial
 from typing import Any, Literal
 from unittest import TestCase
 from unittest.mock import patch
@@ -1441,3 +1442,41 @@ class FlatTimeWeightProblemTest(TestCase):
             self.assertIn(
                 f"{attempt} RAISED SOLVERERROR: FORCED", str(raised.exception)
             )
+
+
+class ASCHoldoutTest(TestCase):
+    def test_anchor_restores_missing_donors_and_declines_ties(self) -> None:
+        X = np.eye(5)
+        y = np.array([0.4, 0.6, -1.0, 0.2, -0.1])
+        support = np.array([False, False, True, False, False])
+        actual = components__solvers._asc_anchor(y, X, support)
+        self.assertIsNotNone(actual)
+        np.testing.assert_allclose(actual, [1 / 3, 8 / 15, 0, 2 / 15, 0], atol=1e-12)
+        X[:, 1] = X[:, 0]
+        self.assertIsNone(components__solvers._asc_anchor(y, X, support))
+
+    def test_penalty_matches_general_solver_on_stacked_panels(self) -> None:
+        rng = np.random.default_rng(21)
+        X = pd.DataFrame(rng.normal(size=(32, 6)))
+        y = pd.Series(rng.normal(size=32))
+        grid = components__solvers._generate_aug_lambdas(X)
+        for demean in (True, False):
+            for length in (1, 3):
+                select = partial(
+                    components__solvers._cross_validate_aug_lambda,
+                    y,
+                    X,
+                    grid,
+                    non_negative_weights=True,
+                    min_1se=False,
+                    holdout_len=length,
+                    demean_folds=demean,
+                    n_outcome_rows=28,
+                    min_norm_ties=True,
+                )
+                selected = select()
+                with patch.object(
+                    components__solvers, "_asc_anchor", return_value=None
+                ):
+                    reference = select()
+                self.assertEqual(selected, reference)

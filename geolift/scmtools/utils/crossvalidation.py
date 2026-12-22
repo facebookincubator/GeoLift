@@ -10,6 +10,7 @@ leave-one-period-out walk-forward CV."""
 
 from __future__ import annotations
 
+from collections.abc import Iterator
 from dataclasses import dataclass
 
 import numpy as np
@@ -46,6 +47,11 @@ class HoldoutSplitter:
         self.ser = ser
         self.holdout_len = holdout_len
         self.idx = 0
+
+    def holdout_slices(self) -> Iterator[slice]:
+        """Yield the same blocks by position for callers working on arrays."""
+        for start in range(len(self.df) - self.holdout_len + 1):
+            yield slice(start, start + self.holdout_len)
 
     def __iter__(self) -> HoldoutSplitter:
         self.idx = 0

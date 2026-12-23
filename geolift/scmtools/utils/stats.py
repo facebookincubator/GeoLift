@@ -8,7 +8,7 @@
 from __future__ import annotations
 
 import warnings
-from typing import Optional, Union
+from typing import Union
 
 import numpy as np
 import pandas as pd
@@ -64,7 +64,7 @@ def p_value_test_type(ci_tails: CITails) -> str:
 def ci_critical_value(
     confidence_level: float,
     ci_tails: CITails = "two",
-    degrees_of_freedom: Optional[int] = None,
+    degrees_of_freedom: float | None = None,
 ) -> float:
     """Wald critical value at `confidence_level` for a `ci_tails` interval.
 
@@ -93,7 +93,7 @@ def wald_limits(
     se: float,
     confidence_level: float,
     ci_tails: CITails = "two",
-    degrees_of_freedom: Optional[int] = None,
+    degrees_of_freedom: float | None = None,
 ) -> tuple[float, float]:
     """`(lower, upper)` Wald limits, with the untested side left open.
 
@@ -116,7 +116,7 @@ def wald_limits(
 
 
 def get_p_value(
-    t_stat: float, degrees_of_freedom: int = 10_000, test_type: str = "two-sided"
+    t_stat: float, degrees_of_freedom: float = 10_000, test_type: str = "two-sided"
 ) -> float:
     valid_tests = ["two-sided", "one-sided greater", "one-sided less"]
     if test_type not in valid_tests:

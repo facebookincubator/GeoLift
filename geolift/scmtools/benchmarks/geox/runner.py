@@ -96,7 +96,7 @@ class RawFit:
     se: float | None
     engine: str | None
     ci_method: str | None
-    df: int | None
+    df: float | None
     seconds: float | None
     pick: str | None
     point_status: str | None

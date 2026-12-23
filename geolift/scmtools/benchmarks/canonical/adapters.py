@@ -16,7 +16,7 @@ import importlib
 import io
 import multiprocessing
 import warnings
-from collections.abc import Callable, Generator
+from collections.abc import Callable, Generator, Sequence
 from dataclasses import dataclass
 from typing import Any, cast
 
@@ -47,6 +47,7 @@ from .. import method_vocab
 # Effects-frame extraction for the analytical methods (DID/Mean2) whose CIs live in
 # the effects frame, not the inference-comparison / cis frame result() reads.
 from ..adapters import _scm_from_effects
+from ..plugins import by_name, Plugin
 from .contract import Estimate, PanelData
 
 # All wired SCMTools estimators (staggered adoption is out of scope, so
@@ -508,7 +509,7 @@ def _construction(
 
 
 def _with_construction(
-    est: Estimate, construction: tuple[str | None, str | None, int | None]
+    est: Estimate, construction: tuple[str | None, str | None, float | None]
 ) -> Estimate:
     est.engine, est.ci_method, est.degrees_of_freedom = construction
     return est
@@ -595,6 +596,25 @@ def _to_estimate(
     return Estimate(
         tau_hat=att / cf, lo=lo / cf, hi=hi / cf, se=None if se is None else se / cf
     )
+
+
+@dataclass
+class PluginMethod:
+    """An estimator given to the runner as a `Plugin`, wrapped as a benchmark
+    ``Method``. Its interval is its own, so ``--inference`` does not expand it."""
+
+    name: str
+    alpha: float
+    plugin: Plugin
+
+    def fit(self, panel: PanelData) -> Estimate:
+        try:
+            with quiet_fit_warnings():
+                fit = self.plugin.fit(_study(panel, aggregate=False), 1.0 - self.alpha)
+        except Exception as e:  # noqa: BLE001  (benchmark: capture, keep going)
+            return Estimate(error=f"{type(e).__name__}: {e}")
+        est = _to_estimate(fit.att, fit.lower, fit.upper, fit.se, panel)
+        return _with_construction(est, (*self.plugin.interval, fit.degrees_of_freedom))
 
 
 @dataclass
@@ -769,7 +789,8 @@ def build_methods(
     alpha: float,
     inference: str | tuple[str, ...] | None = None,
     seed: int | None = None,
-) -> list[SCMToolsMethod | ExternalMethod | CVMethod]:
+    plugins: Sequence[Plugin] = (),
+) -> list[SCMToolsMethod | ExternalMethod | CVMethod | PluginMethod]:
     """Build the requested methods.
 
     ``inference=None`` (default): each method uses its default inference routing (one
@@ -777,11 +798,15 @@ def build_methods(
     inference engine it supports. ``inference="strict"``: the same minus the legacy
     SDID-family labels. ``inference=(labels,)``: only those engines each supports.
     Methods with no selectable engines (DID, Mean2, external tools) always yield their
-    single default row. ``seed`` is passed to external MCMC tools. Unknown method
-    names raise.
+    single default row. ``seed`` is passed to external MCMC tools. ``plugins`` add
+    methods by name, each with its own single interval. Unknown method names raise.
     """
-    out: list[SCMToolsMethod | ExternalMethod | CVMethod] = []
+    named = by_name(plugins, ALL_METHODS)
+    out: list[SCMToolsMethod | ExternalMethod | CVMethod | PluginMethod] = []
     for name in names:
+        if name in named:
+            out.append(PluginMethod(name=name, alpha=alpha, plugin=named[name]))
+            continue
         if name in _CV_OBJECTIVE:
             out.append(
                 CVMethod(
@@ -797,7 +822,8 @@ def build_methods(
             )
             continue
         if name not in _KIND:
-            raise ValueError(f"unknown method {name!r}; known: {sorted(ALL_METHODS)}")
+            known = sorted((*ALL_METHODS, *named))
+            raise ValueError(f"unknown method {name!r}; known: {known}")
         kind = _KIND[name]
         for label in inference_labels(kind, inference):
             out.append(

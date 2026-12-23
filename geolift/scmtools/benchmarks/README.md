@@ -93,6 +93,10 @@ The versions of `matched_markets` and the other libraries were not recorded.
 
 Each GeoLift method uses its default interval, which the `inference` column of `cells.csv.gz` records.
 
+## Plug-in estimators
+
+The Triple Whale and canonical runners can also fit an estimator that is not part of the package. Describe it with `benchmarks.plugins.Plugin` (a name, a function that builds the model at a confidence level, the `(engine, ci_method)` of its interval and a function that reads its degrees of freedom) and call the runner's `main(plugins=[...])`. The plug-in is then selectable with `--methods NAME`, or `--category Plugin` in the canonical runner, and is not part of the default set. The runners send plug-ins to worker processes, so their functions must be defined at module level.
+
 ## Scoring
 
 `rescore.py` scores every suite and method by one rule, at alpha 0.05, or 0.10 for `geox_designed`, whose design reads its tests at 90% (a 90% coverage and 10% false positive target):

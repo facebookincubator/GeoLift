@@ -28,7 +28,7 @@ import subprocess
 import tempfile
 import time
 import warnings
-from collections.abc import Generator, Sequence
+from collections.abc import Collection, Generator, Mapping, Sequence
 from typing import Any, cast
 
 import numpy as np
@@ -50,6 +50,7 @@ from ..external.external_adapters import (
     EXTERNAL_FITTERS,
 )
 from ..parallel import parallel_reps
+from ..plugins import by_name, Plugin
 from . import geobench
 from .geobench import DUR, PRE, TEST_OFFSETS
 
@@ -158,6 +159,7 @@ def _estimator_fit(
     test_start: pd.Timestamp,
     method: str,
     seed: int,
+    plugin: Plugin | None = None,
 ) -> dict:
     stacked = cast(pd.Series, wide.rename_axis(index="ds", columns="geo").stack())
     long = stacked.rename("y").reset_index()
@@ -176,6 +178,18 @@ def _estimator_fit(
             ),
         )
 
+    if plugin is not None:
+        fit = plugin.fit(study(method), CONFIDENCE)
+        return {
+            "att": fit.att,
+            "lo": fit.lower,
+            "hi": fit.upper,
+            "se_raw": fit.se,
+            "df": fit.degrees_of_freedom,
+            "pick": "",
+            "engine": "/".join(plugin.interval),
+            "scale": float(len(treated) * DUR),
+        }
     model, pick = method, ""
     if method in CV:
         candidates = CV_CANDIDATES if len(treated) == 1 else CV_CANDIDATES[4:]
@@ -286,7 +300,14 @@ def _window(
     return wide, treated, post, y
 
 
-def _fit(wide: pd.DataFrame, key: str, method: str, drop: float, seed: int) -> dict:
+def _fit(
+    wide: pd.DataFrame,
+    key: str,
+    method: str,
+    drop: float,
+    seed: int,
+    plugin: Plugin | None = None,
+) -> dict:
     """One readout of one window at one drop, as holdout totals over the test window."""
     wide, treated, post, y = _window(wide, key)
     t0 = time.time()
@@ -295,9 +316,11 @@ def _fit(wide: pd.DataFrame, key: str, method: str, drop: float, seed: int) -> d
             raise ValueError(NO_REVENUE)
         if drop:
             wide.loc[post, treated] = wide.loc[post, treated].to_numpy() * (1.0 - drop)
-        fit = _external_fit if method in EXTERNAL else _estimator_fit
         with _quiet():
-            r = fit(wide, treated, wide.index[PRE], method, seed)
+            if method in EXTERNAL:
+                r = _external_fit(wide, treated, wide.index[PRE], method, seed)
+            else:
+                r = _estimator_fit(wide, treated, wide.index[PRE], method, seed, plugin)
         nan, scale = float("nan"), r["scale"]
         return {
             "att": r["att"] * scale,
@@ -423,13 +446,17 @@ def _geolift_legacy_r(
 def _job(job: tuple) -> list[dict]:
     """One job's fit rows: a window and drop, an ASC window with its shifted drops, or every
     GeoLift-Legacy window of a holdout."""
-    shop, key, method, off, drop, wide = job
+    shop, key, method, off, drop, wide, plugin = job
     seed = int(hashlib.sha256(f"{shop}|{key}".encode()).hexdigest()[:8], 16)
     with single_threaded_blas():
         if method == GEOLIFT_LEGACY:
             rows = _geolift_legacy(wide, key)
         elif method in LINEAR:
-            base = {"index": off, "drop": 0.0, **_fit(wide, key, method, 0.0, seed)}
+            base = {
+                "index": off,
+                "drop": 0.0,
+                **_fit(wide, key, method, 0.0, seed, plugin),
+            }
             shifted = [
                 dict(base, drop=d, extrapolated=True, seconds=0.0) for d in DROPS if d
             ]
@@ -438,14 +465,25 @@ def _job(job: tuple) -> list[dict]:
                     row[k] = base[k] - row["drop"] * base["y"]
             rows = [base, *shifted]
         else:
-            rows = [{"index": off, "drop": drop, **_fit(wide, key, method, drop, seed)}]
+            rows = [
+                {
+                    "index": off,
+                    "drop": drop,
+                    **_fit(wide, key, method, drop, seed, plugin),
+                }
+            ]
     return [{"shop": shop, "method": method, "extrapolated": False, **r} for r in rows]
 
 
 def jobs(
-    panel: pd.DataFrame, holdout: dict[str, Any], methods: Sequence[str]
+    panel: pd.DataFrame,
+    holdout: dict[str, Any],
+    methods: Sequence[str],
+    plugins: Mapping[str, Plugin] | None = None,
 ) -> list[tuple]:
-    """Every fit job of one shop's holdout, each with the window data it reads."""
+    """Every fit job of one shop's holdout, each with the window data it reads and the
+    plug-in that fits it, if any."""
+    plugins = plugins or {}
     cut = int(panel.index.get_loc(pd.Timestamp(holdout["cutoff"])))
     cols = [c for c in panel.columns if c not in (geobench.OUTAGE, "unknown")]
     windows = {
@@ -455,12 +493,16 @@ def jobs(
     out: list[tuple] = []
     for m in methods:
         if m == GEOLIFT_LEGACY:
-            out.append((holdout["shop"], holdout["states"], m, None, None, windows))
+            out.append(
+                (holdout["shop"], holdout["states"], m, None, None, windows, None)
+            )
             continue
         for off in TEST_OFFSETS:
             for d in (0.0,) if m in LINEAR else DROPS:
+                window = windows[off].copy()
+                plugin = plugins.get(m)
                 out.append(
-                    (holdout["shop"], holdout["states"], m, off, d, windows[off].copy())
+                    (holdout["shop"], holdout["states"], m, off, d, window, plugin)
                 )
     return out
 
@@ -477,16 +519,21 @@ def _label(method: str, engine: object, n_treated: int) -> str:
     return f"{method}[{INFERENCE[engine]}]"
 
 
-def raw_rows(fits: pd.DataFrame, holdout: dict[str, Any]) -> pd.DataFrame:
+def raw_rows(
+    fits: pd.DataFrame,
+    holdout: dict[str, Any],
+    plugin_engines: Collection[str] = (),
+) -> pd.DataFrame:
     """One shop's fit rows in the raw schema: estimates relative to the holdout's undropped
-    test-window total `y`, effects as signed drops."""
+    test-window total `y`, effects as signed drops. A standard error is kept for the
+    intervals built from it: the package's and those of `plugin_engines`."""
     f = fits.copy()
     for c in ("att", "lo", "hi", "se_raw", "y", "df", "drop", "seconds"):
         f[c] = pd.to_numeric(f[c], errors="coerce")
     f = f[f.y > 0]
     nt = int(holdout["n_treated"])
     win = f["index"].astype(int)
-    sym = f.engine.isin(INFERENCE)
+    sym = f.engine.isin([*INFERENCE, *plugin_engines])
     raw = pd.DataFrame(
         {
             "scenario": SCENARIO,
@@ -535,21 +582,25 @@ def _missing(path: str, methods: Sequence[str]) -> list[str]:
     return [m for m in methods if m not in have]
 
 
-def _save(rows: pd.DataFrame, path: str) -> None:
-    """Adds a shop's new rows to its fits file, in `METHODS` order."""
+def _save(rows: pd.DataFrame, path: str, order: Sequence[str] = METHODS) -> None:
+    """Adds a shop's new rows to its fits file, in `order`."""
     if os.path.exists(path):
         rows = pd.concat([pd.read_parquet(path), rows], ignore_index=True)
-    rank = _estimator(rows.method).map(METHODS.index)
+    rank = _estimator(rows.method).map(list(order).index)
     rows.iloc[np.argsort(rank.to_numpy(), kind="stable")].to_parquet(
         f"{path}.tmp", index=False
     )
     os.replace(f"{path}.tmp", path)
 
 
-def _ordered(raw: pd.DataFrame, order: dict[str, int]) -> pd.DataFrame:
-    """`raw` in the order `ROW_GROUPS` describes; `order` maps each shop to its run order.
+def _ordered(
+    raw: pd.DataFrame,
+    order: dict[str, int],
+    row_groups: Sequence[Sequence[str]] = ROW_GROUPS,
+) -> pd.DataFrame:
+    """`raw` in the order `row_groups` describes; `order` maps each shop to its run order.
     Rows of one shop and method group keep their order."""
-    group = {m: g for g, methods in enumerate(ROW_GROUPS) for m in methods}
+    group = {m: g for g, methods in enumerate(row_groups) for m in methods}
     g = _estimator(raw.method).map(group).to_numpy()
     shop_rank, names = pd.factorize(raw.shop, sort=True)
     residue = raw.shop.map(order).to_numpy() % SHOP_GROUPS
@@ -565,11 +616,17 @@ def run(
     shard: str,
     workers: int,
     batch: int,
+    plugins: Sequence[Plugin] = (),
 ) -> pd.DataFrame:
     """Read the selected shops (run order, `limit` first, then shard `i/n` by position)
     and return their raw rows. Each shop is fitted only with the `methods` its file in
     `out_dir/shops/` does not hold yet. An unsharded run also writes the raw file and
-    `cells.csv`, so after shards run, one unsharded run gathers them without fitting."""
+    `cells.csv`, so after shards run, one unsharded run gathers them without fitting.
+    `plugins` are fitted after every other method, in one more row group."""
+    named = by_name(plugins, METHODS)
+    row_groups = (*ROW_GROUPS, tuple(named)) if named else ROW_GROUPS
+    order = (*METHODS, *named)
+    plugin_engines = {"/".join(p.interval) for p in named.values()}
     panels = geobench.load_panels(geobench.fetch("shops.parquet", data))
     slot_rows = geobench.slots(panels)
     hold = geobench.holdouts(panels, slot_rows)
@@ -585,7 +642,9 @@ def run(
             todo.append((h, missing))
     for start in range(0, len(todo), batch):
         part = todo[start : start + batch]
-        work = [j for h, missing in part for j in jobs(panels[h["shop"]], h, missing)]
+        work = [
+            j for h, missing in part for j in jobs(panels[h["shop"]], h, missing, named)
+        ]
         # By window and drop, so each chunk of the pool mixes cheap and costly methods.
         work.sort(key=lambda j: (j[3] or 0, j[4] or 0))
         done = parallel_reps(work, _job, workers)
@@ -593,7 +652,11 @@ def run(
             fits = pd.DataFrame(
                 [r for rows, j in zip(done, work) if j[0] == h["shop"] for r in rows]
             )
-            _save(raw_rows(fits, h), f"{out_dir}/shops/{h['shop']}.parquet")
+            _save(
+                raw_rows(fits, h, plugin_engines),
+                f"{out_dir}/shops/{h['shop']}.parquet",
+                order,
+            )
         logger.info("%d of %d shops done", start + len(part), len(todo))
     raw = pd.concat(
         [pd.read_parquet(f"{out_dir}/shops/{s}.parquet") for s in selected.shop],
@@ -602,6 +665,7 @@ def run(
     raw = _ordered(
         raw[_estimator(raw.method).isin(methods)],
         dict(zip(slot_rows.shop, slot_rows.order)),
+        row_groups,
     )
     if n == 1:
         os.makedirs(f"{out_dir}/raw/{SUITE}", exist_ok=True)
@@ -611,7 +675,9 @@ def run(
     return raw
 
 
-def main(argv: Sequence[str] | None = None) -> None:
+def main(argv: Sequence[str] | None = None, plugins: Sequence[Plugin] = ()) -> None:
+    """Run the benchmark from the command line. `plugins` adds estimators that
+    `--methods` can name; they are not in the default set."""
     ap = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
@@ -634,11 +700,12 @@ def main(argv: Sequence[str] | None = None) -> None:
     )
     a = ap.parse_args(argv)
     methods = a.methods.split(",")
-    unknown = set(methods) - set(METHODS)
+    known = (*METHODS, *by_name(plugins, METHODS))
+    unknown = set(methods) - set(known)
     if unknown:
-        ap.error(f"unknown methods {sorted(unknown)}; choose from {', '.join(METHODS)}")
+        ap.error(f"unknown methods {sorted(unknown)}; choose from {', '.join(known)}")
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
-    raw = run(a.out_dir, a.data, methods, a.limit, a.shard, a.workers, a.batch)
+    raw = run(a.out_dir, a.data, methods, a.limit, a.shard, a.workers, a.batch, plugins)
     logger.info("%d raw rows from %s", len(raw), a.out_dir)
 
 

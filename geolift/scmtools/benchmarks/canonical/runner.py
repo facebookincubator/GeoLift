@@ -38,6 +38,7 @@ from typing import Any
 
 from .. import method_vocab, progress, run_manifest
 from ..parallel import parallel_reps
+from ..plugins import Plugin
 from . import adapters, generator, report
 from .contract import Estimate
 from .scenarios import Cell, iter_cells, SCENARIOS, Shape, SHAPES
@@ -84,6 +85,7 @@ class CellRepTask:
     alpha: float
     cfg: generator.GeneratorConfig
     inference: str | tuple[str, ...] | None
+    plugins: tuple[Plugin, ...] = ()
 
 
 @dataclass
@@ -117,6 +119,7 @@ def _run_task(task: CellRepTask) -> TaskResult:
         task.alpha,
         task.inference,
         seed=task.seed,
+        plugins=task.plugins,
     )
     results: list[tuple[str, Estimate]] = []
     for m in methods:
@@ -350,6 +353,7 @@ def run(
     inference: str | tuple[str, ...] | None = None,
     flush_path: str | None = None,
     raw_path: str | None = None,
+    plugins: Sequence[Plugin] = (),
 ) -> list[CellScore]:
     """Run each cell (its ``reps`` in parallel) and score each (cell x method).
 
@@ -363,9 +367,12 @@ def run(
     Both use `flush()`, not `os.fsync()`: the buffers survive a dying process, the
     crash a long run actually hits. A launch onto a non-empty ``flush_path`` resumes
     (``_resume``): the cells already there are skipped, their scores rebuilt from it,
-    and both files are appended.
+    and both files are appended. ``plugins`` add methods that ``method_names`` can
+    name.
     """
-    per_cell = len(adapters.build_methods(method_names, alpha, inference))
+    per_cell = len(
+        adapters.build_methods(method_names, alpha, inference, plugins=plugins)
+    )
     logger.info(
         "running %d cells x %d reps x %d method-rows = %d fits on %d workers",
         len(cells),
@@ -420,6 +427,7 @@ def run(
                     alpha=alpha,
                     cfg=cfg,
                     inference=inference,
+                    plugins=tuple(plugins),
                 )
                 for rep in range(reps)
             ]
@@ -674,7 +682,9 @@ def _select_cells(args: argparse.Namespace) -> list[Cell]:
     )
 
 
-def main() -> None:
+def main(argv: Sequence[str] | None = None, plugins: Sequence[Plugin] = ()) -> None:
+    """Run the suite from the command line. `plugins` adds estimators that
+    `--methods` or `--category Plugin` can select; they are not in the default set."""
     logging.basicConfig(level=logging.INFO, format="%(message)s", stream=sys.stderr)
     p = argparse.ArgumentParser(description="Canonical panel-data benchmark suite.")
     p.add_argument(
@@ -683,7 +693,7 @@ def main() -> None:
     p.add_argument(
         "--category",
         default=None,
-        help="comma-separated method categories to run (SCMTools,External); default: "
+        help="comma-separated method categories to run (SCMTools,External,Plugin); default: "
         "the --methods default set. Combine with --methods to select within a category.",
     )
     p.add_argument(
@@ -759,7 +769,7 @@ def main() -> None:
         "Rejects runs of different code or protocol (family, reps, alpha) and any "
         "(cell, method) found in two runs.",
     )
-    args = p.parse_args()
+    args = p.parse_args(argv)
     if args.merge:
         merge(args.merge, args.out_dir)
         return
@@ -774,7 +784,7 @@ def main() -> None:
             else method_vocab.SCMTOOLS,
         )
         for m in adapters.ALL_METHODS
-    ]
+    ] + [(plugin.name, method_vocab.PLUGIN) for plugin in plugins]
     method_names = tuple(
         method_vocab.resolve_methods(
             args.category, args.methods, available, default=adapters.DEFAULT_METHODS
@@ -827,6 +837,7 @@ def main() -> None:
         inference=inference,
         flush_path=os.path.join(args.out_dir, "scorecard.csv"),
         raw_path=args.raw_out,
+        plugins=plugins,
     )
 
     # C = number of size tests actually run = distinct (scenario, shape) pairs that

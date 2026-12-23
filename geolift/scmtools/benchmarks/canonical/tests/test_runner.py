@@ -28,6 +28,7 @@ from ....inference.config import Bootstrap, Jackknife, Permutation, Placebo
 from ....methods.sc_model import SCModel
 from ....methods.sdid_model import SDIDModel
 from ... import run_manifest
+from ...plugins import Plugin
 from .. import adapters, report, runner
 from ..contract import Estimate
 from ..generator import generate, GeneratorConfig
@@ -42,6 +43,24 @@ _ARTIFACTS = (
     "mde80.csv",
     "performance_profile.csv",
 )
+
+
+def _sdid(confidence_level: float) -> SDIDModel:
+    return SDIDModel(
+        confidence_level=confidence_level,
+        verbose=False,
+        print_weights=False,
+        do_backdating=False,
+        do_placebo_analysis=False,
+    )
+
+
+def _degrees_of_freedom(model: SDIDModel) -> float:
+    return 7.5
+
+
+# A plug-in with a Student-t interval label, standing in for an unshipped estimator.
+_PLUGIN = Plugin("Plugged", _sdid, ("analytic", "t"), _degrees_of_freedom)
 
 
 def _bytes(path: str) -> bytes:
@@ -366,6 +385,64 @@ class MethodWiringTest(unittest.TestCase):
             estimate.assignment_applicability, "unverified_external_assignment"
         )
         self.assertEqual(estimate.point_equivalence_status, "not_run")
+
+
+class PluginTest(unittest.TestCase):
+    def test_a_plugin_fits_with_its_own_interval(self) -> None:
+        (method,) = adapters.build_methods(
+            ("Plugged",), 0.05, "all", plugins=(_PLUGIN,)
+        )
+        self.assertIsInstance(method, adapters.PluginMethod)
+        panel = generate(
+            GeneratorConfig(n_pre=20, n_post=10),
+            scenario="S1",
+            n_treated=3,
+            n_control=9,
+            effect=0.1,
+            family="counts",
+            seed=1,
+        )
+        est = method.fit(panel)
+        self.assertIsNone(est.error)
+        self.assertIsNotNone(est.tau_hat)
+        self.assertEqual(
+            (est.engine, est.ci_method, est.degrees_of_freedom), ("analytic", "t", 7.5)
+        )
+
+    def test_a_plugin_cannot_take_a_shipped_name(self) -> None:
+        taken = Plugin("SDID", _sdid, ("analytic", "t"), _degrees_of_freedom)
+        with self.assertRaisesRegex(ValueError, "already in use"):
+            adapters.build_methods(("SDID",), 0.05, plugins=(taken,))
+
+    def test_run_scores_plugin_cells(self) -> None:
+        scores = runner.run(
+            GeneratorConfig(n_pre=20, n_post=10),
+            [Cell("S1", Shape(3, 9), 0.0)],
+            family="counts",
+            method_names=("Plugged",),
+            reps=2,
+            alpha=0.05,
+            workers=1,
+            plugins=(_PLUGIN,),
+        )
+        self.assertEqual([s.method for s in scores], ["Plugged"])
+        self.assertEqual(scores[0].n_point, 2)
+
+    def test_main_selects_plugins_only_when_asked(self) -> None:
+        with (
+            tempfile.TemporaryDirectory() as first,
+            tempfile.TemporaryDirectory() as second,
+            mock.patch.object(runner, "run", return_value=[]) as run,
+            mock.patch.object(report, "write_all", return_value={}),
+        ):
+            runner.main(
+                ["--out-dir", first, "--category", "Plugin"], plugins=(_PLUGIN,)
+            )
+            runner.main(["--out-dir", second], plugins=(_PLUGIN,))
+        picked, default = (c.kwargs["method_names"] for c in run.call_args_list)
+        self.assertEqual(picked, ("Plugged",))
+        self.assertNotIn("Plugged", default)
+        self.assertEqual(run.call_args_list[0].kwargs["plugins"], (_PLUGIN,))
 
 
 class RunnerSmokeTest(unittest.TestCase):

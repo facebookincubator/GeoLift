@@ -12,10 +12,12 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 
-# The two method categories a run can select via `--category`.
+# The method categories a run can select via `--category`. `PLUGIN` holds the
+# estimators a runner was given as plug-ins (`plugins.py`).
 SCMTOOLS: str = "SCMTools"
 EXTERNAL: str = "External"
-CATEGORIES: tuple[str, ...] = (SCMTOOLS, EXTERNAL)
+PLUGIN: str = "Plugin"
+CATEGORIES: tuple[str, ...] = (SCMTOOLS, EXTERNAL, PLUGIN)
 
 # Shared SCMTools estimator names. The SC and ASC variants aggregate treated units when
 # n_treated>1; the SDID and GSDID variants are native multi-treated. As with

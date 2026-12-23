@@ -95,7 +95,7 @@ class Estimate:
     # bounds from `se` under a different cutoff needs the df that produced them.
     engine: str | None = None
     ci_method: str | None = None
-    degrees_of_freedom: int | None = None
+    degrees_of_freedom: float | None = None
     # Jackknife only: which units the leave-one-out drops ("all_units" or
     # "controls_only"); the engine label alone does not say.
     loo_scope: str | None = None

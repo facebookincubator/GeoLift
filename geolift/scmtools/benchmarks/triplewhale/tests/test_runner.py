@@ -18,10 +18,30 @@ import pandas as pd
 if any(find_spec(name) is None for name in ("diff_diff",)):
     raise unittest.SkipTest("needs the geolift[benchmarks] extra (diff_diff)")
 
+from ....methods.sdid_model import SDIDModel
+from ...plugins import Plugin
 from .. import geobench, runner
 from ..geobench import DUR, PRE, TEST_OFFSETS
 
 KEY = "state_00, state_03"
+
+
+def _sdid(confidence_level: float) -> SDIDModel:
+    return SDIDModel(
+        confidence_level=confidence_level,
+        verbose=False,
+        print_weights=False,
+        do_backdating=False,
+        do_placebo_analysis=False,
+    )
+
+
+def _degrees_of_freedom(model: SDIDModel) -> float:
+    return 7.5
+
+
+# A plug-in with a Student-t interval label, standing in for an unshipped estimator.
+PLUGIN = Plugin("Plugged", _sdid, ("analytic", "t"), _degrees_of_freedom)
 
 
 def holdout() -> dict:
@@ -113,6 +133,16 @@ class RawRowsTest(unittest.TestCase):
         self.assertEqual(raw.engine[3], "ext")
         self.assertEqual(raw.n_control[0], runner.N_STATES - 2)
 
+    def test_plugin_rows_keep_their_standard_error_and_engine(self) -> None:
+        fits = pd.DataFrame([fit_row("Plugged", 28, 0.0, engine="analytic/t", df=7.5)])
+        raw = runner.raw_rows(fits, holdout(), {"analytic/t"})
+        self.assertEqual(raw.method.tolist(), ["Plugged"])
+        self.assertEqual(raw.se[0], 0.015)
+        self.assertEqual(
+            (raw.engine[0], raw.ci_method[0], raw.df[0]), ("analytic", "t", 7.5)
+        )
+        self.assertTrue(math.isnan(runner.raw_rows(fits, holdout()).se[0]))
+
     def test_a_failed_one_state_fit_takes_the_placebo_label(self) -> None:
         self.assertEqual(runner._label("SDID", None, 1), "SDID[placebo_clt]")
         self.assertEqual(runner._label("SC", None, 3), "SC[placebo_clt]")
@@ -144,6 +174,13 @@ class OrderTest(unittest.TestCase):
                 ("sim_0003", "CausalPy"),
             ],
         )
+
+    def test_plugins_come_last_in_their_own_group(self) -> None:
+        raw = pd.DataFrame(
+            {"shop": ["sim_0001", "sim_0001"], "method": ["Plugged", "CausalPy"]}
+        )
+        out = runner._ordered(raw, {"sim_0001": 0}, (*runner.ROW_GROUPS, ("Plugged",)))
+        self.assertEqual(out.method.tolist(), ["CausalPy", "Plugged"])
 
 
 class JobsTest(unittest.TestCase):
@@ -284,7 +321,36 @@ class RunTest(unittest.TestCase):
             )
 
 
+class PluginTest(unittest.TestCase):
+    def test_a_plugin_job_is_fitted_by_the_plugin(self) -> None:
+        h = holdout()
+        p = panel()
+        h["cutoff"] = str(p.index[PRE + 4 * DUR].date())
+        work = runner.jobs(p, h, ["Plugged"], {"Plugged": PLUGIN})
+        self.assertEqual(len(work), len(TEST_OFFSETS) * len(runner.DROPS))
+        self.assertIs(work[0][6], PLUGIN)
+        (row,) = runner._job(work[0])
+        self.assertIsNone(row["error"])
+        self.assertEqual((row["engine"], row["df"]), ("analytic/t", 7.5))
+        self.assertTrue(math.isfinite(row["att"]))
+
+    def test_a_plugin_cannot_take_a_shipped_name(self) -> None:
+        taken = Plugin("SDID", _sdid, ("analytic", "t"), _degrees_of_freedom)
+        with self.assertRaisesRegex(ValueError, "already in use"):
+            runner.main(["--out-dir", "unused", "--methods", "SC"], plugins=(taken,))
+
+
 class MainTest(unittest.TestCase):
     def test_unknown_method_is_refused(self) -> None:
         with self.assertRaises(SystemExit):
             runner.main(["--out-dir", "unused", "--methods", "SC,NotAMethod"])
+
+    def test_plugins_are_selectable_but_not_default(self) -> None:
+        with patch.object(runner, "run", return_value=pd.DataFrame()) as run:
+            runner.main(["--out-dir", "o", "--methods", "Plugged"], plugins=(PLUGIN,))
+            runner.main(["--out-dir", "o"], plugins=(PLUGIN,))
+        (picked, plugins), (default, _) = [
+            (c.args[2], c.args[7]) for c in run.call_args_list
+        ]
+        self.assertEqual((picked, plugins), (["Plugged"], (PLUGIN,)))
+        self.assertNotIn("Plugged", default)

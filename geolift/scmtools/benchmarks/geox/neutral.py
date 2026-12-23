@@ -70,7 +70,7 @@ class NeutralFit:
     se: float | None = None
     engine: str | None = None
     ci_method: str | None = None
-    df: int | None = None
+    df: float | None = None
     seconds: float | None = None
     pick: str | None = None
     point_status: str | None = None

@@ -17,6 +17,7 @@ classifiers = [
 ]
 dependencies = [
     "cvxpy>=1.7",
+    "joblib>=1.2",
     "numpy>=2.2",
     "pandas>=2.3",
     "plotly>=5.17",

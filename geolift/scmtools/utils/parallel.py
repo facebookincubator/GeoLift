@@ -29,6 +29,7 @@ from typing import (
     TypeVar,
 )
 
+import joblib
 import threadpoolctl
 
 
@@ -296,7 +297,9 @@ def _pool_worker_count(
     worker_memory_bytes: int = _WORKER_MEM_RESERVE_BYTES,
 ) -> int:
     """Bound workers by tasks, CPU, memory headroom, and caller caps."""
-    by_cpu = round(mp.cpu_count() * cpu_fraction)
+    # `mp.cpu_count` reports the host; joblib's also honors CPU affinity and a
+    # container's CPU limit.
+    by_cpu = min(round(mp.cpu_count() * cpu_fraction), joblib.cpu_count())
     avail_mem = _available_memory_bytes()
     cgroup_mem = _cgroup_available_memory_bytes()
     if cgroup_mem is not None:
@@ -321,11 +324,12 @@ def create_pool(
 ) -> _PoolContext:
     """Create a bounded pool; child processes and tiny jobs stay serial.
 
-    Workers are bounded by tasks, `cpu_fraction` of the cores, host and cgroup
-    memory headroom, `SCMTOOLS_MAX_WORKERS` and `max_workers`, whichever is
-    smallest. Initializer state increases the memory estimate, not an RSS
-    guarantee. Initializers run in workers only, with BLAS and nested inference
-    capped at one. The caller's `os.environ` is not modified.
+    Workers are bounded by tasks, `cpu_fraction` of the cores, the CPUs this
+    process may use (`joblib.cpu_count`), host and cgroup memory headroom,
+    `SCMTOOLS_MAX_WORKERS` and `max_workers`, whichever is smallest. Initializer
+    state increases the memory estimate, not an RSS guarantee. Initializers run in
+    workers only, with BLAS and nested inference capped at one. The caller's
+    `os.environ` is not modified.
     """
     if (
         num_tasks <= _SERIAL_POOL_THRESHOLD

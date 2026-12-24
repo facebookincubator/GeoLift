@@ -56,6 +56,12 @@ class TestCreatePool(TestCase):
     """`create_pool` hardening: memory-aware worker bound, serial short-circuit,
     chunked imap."""
 
+    def setUp(self) -> None:
+        # Keeps worker counts independent of the test host's usable CPUs.
+        patcher = patch.object(parallel.joblib, "cpu_count", return_value=1024)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
     def test_does_not_modify_the_callers_environment(self) -> None:
         seen: list[dict[str, str | None]] = []
 
@@ -228,6 +234,22 @@ class TestCreatePool(TestCase):
             ),
         ):
             self.assertEqual(_pool_worker_count(100_000, 1.0, None), 4)
+
+    def test_usable_cpus_cap_worker_count(self) -> None:
+        # Half of a 64-core host is 32; a 4-CPU container limit caps that at 4,
+        # and a limit above half leaves it alone.
+        for usable, expected in ((4, 4), (48, 32), (64, 32)):
+            with (
+                self.subTest(usable=usable),
+                patch.object(parallel.mp, "cpu_count", return_value=64),
+                patch.object(parallel.joblib, "cpu_count", return_value=usable),
+                patch.object(parallel, "_available_memory_bytes", return_value=1 << 50),
+                patch.object(parallel, "_env_max_workers", return_value=None),
+                patch.object(
+                    parallel, "_cgroup_available_memory_bytes", return_value=None
+                ),
+            ):
+                self.assertEqual(_pool_worker_count(100_000, 0.5, None), expected)
 
     def test_cgroup_unlimited_is_noop(self) -> None:
         # No cgroup limit (None) -> the host MemAvailable bound applies unchanged,

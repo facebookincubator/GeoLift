@@ -7,6 +7,8 @@
   warning lists the days and is kept in `validity_warnings`; design windows
   count only the days the panel has, and the analysis summary's Study days row
   counts the study days analyzed.
+- Worker pools no longer start more processes than the CPUs the process may use,
+  such as a container's CPU limit. Without a limit, nothing changes.
 
 ## 1.0.1 (2026-12-17)
 

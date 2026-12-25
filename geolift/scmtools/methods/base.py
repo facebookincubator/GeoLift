@@ -75,7 +75,7 @@ class SCMBase(_SCMInferenceMixin, _SCMRefitHooks, SCMToolsModel, ABC):
             (`placebo_results`); None defers to the subclass default.
         config: As in `SCMToolsModel`.
         n_jobs: Most worker processes an inference pool may use. None sizes the
-            pool automatically from the cores, memory and
+            pool automatically from the CPUs this process may use, memory and
             `SCMTOOLS_MAX_WORKERS`; an int caps that size and 1 runs inference
             in this process. Results do not depend on it.
 

@@ -103,6 +103,7 @@ class DispatchPackedTest(TestCase):
         with (
             patch.object(_dispatch, "_PARALLEL_MIN_SERIAL_SECONDS", 0.0),
             patch.object(parallel.mp, "cpu_count", return_value=8),
+            patch.object(parallel.joblib, "cpu_count", return_value=8),
             patch.object(parallel, "_available_memory_bytes", return_value=1 << 40),
             patch.object(parallel, "_cgroup_available_memory_bytes", return_value=None),
             patch.dict(os.environ, {"SCMTOOLS_MAX_WORKERS": "2"}),

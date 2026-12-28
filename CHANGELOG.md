@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- The benchmark guide now explains how to interpret coverage relative to the
+  confidence level and how the Better than Legacy column counts coverage.
+
 - A day missing for every geo, such as a tracking outage, is now skipped with a
   warning instead of raising, in design, analysis and `geo_study_config`. The
   warning lists the days and is kept in `validity_warnings`; design windows

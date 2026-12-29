@@ -417,6 +417,36 @@ class CausalPyPosteriorTest(unittest.TestCase):
         self.assertEqual(out[1:3], (float(pct.min()), float(pct.max())))
         self.assertEqual(probs, [0.9, 0.9])
 
+    def test_samples_posterior_predictive_when_only_mu_is_cached(self) -> None:
+        control = object()
+        y_hat = np.array([[[[-1.0]], [[-2.0]]]])
+        predict = mock.Mock(
+            return_value={
+                "posterior_predictive": {"y_hat": SimpleNamespace(values=y_hat)}
+            }
+        )
+        fit = cast(
+            Any,
+            SimpleNamespace(
+                post_pred={"mu": np.zeros_like(y_hat)},
+                post_design={"control": control},
+                datapost_treated=SimpleNamespace(values=np.zeros((1, 1))),
+                model=SimpleNamespace(predict=predict),
+            ),
+        )
+        az = cast(
+            Any, SimpleNamespace(hdi=lambda draws, **_: [draws.min(), draws.max()])
+        )
+        wide = pd.DataFrame({"treated": [10.0]}, index=pd.Index([2]))
+        scales = pd.Series({"treated": 2.0})
+
+        result = external_adapters._posterior_effect(
+            fit, wide, ["treated"], scales, 1, az, 0.9
+        )
+
+        predict.assert_called_once_with(X=control)
+        self.assertEqual(result[3:], (3.0, 2.0, 4.0))
+
 
 @unittest.skipUnless(
     _HAS_MATCHED_MARKETS, "needs matched_markets (not in the benchmarks extra)"

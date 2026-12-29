@@ -31,17 +31,27 @@ import types
 import warnings
 from collections.abc import Collection
 from dataclasses import dataclass, replace
-from typing import Any, cast, TYPE_CHECKING
+from typing import Any, cast, Protocol, TYPE_CHECKING
 
 import numpy as np
 import pandas as pd
 
 if TYPE_CHECKING:
     import arviz as az_mod
+    import xarray as xr
     from causalpy import SyntheticControl
+    from causalpy.pymc_models import WeightedSumFitter
     from matched_markets.methodology.tbr import TBR
 
     from ..dgps import Panel
+
+    class _CausalPy09Fit(Protocol):
+        @property
+        def model(self) -> WeightedSumFitter: ...
+
+        @property
+        def post_design(self) -> xr.Dataset: ...
+
 
 _R_SUBPROC_TIMEOUT = 600  # per-fit ceiling (s); a hung R fit records an error
 _PACKAGE = __name__.rpartition(".")[0]  # this module's package (`__package__`)
@@ -796,8 +806,8 @@ def _posterior_effect(
     az: types.ModuleType,
     hdi_prob: float,
 ) -> tuple[float, float, float, float, float, float]:
-    """The effect from the posterior predictive draws of `y_hat` for the test days
-    (`fit.post_pred`), which carry both parameter and noise uncertainty.
+    """The effect from the posterior predictive draws of `y_hat` for the test days,
+    which carry both parameter and noise uncertainty.
 
     In each draw, the gap between the observed and predicted scaled values of every
     treated unit and test day is multiplied by that unit's scale and averaged, giving
@@ -809,8 +819,16 @@ def _posterior_effect(
     unit_scale = np.array([float(scales[unit]) for unit in treated])
     observed_mean = float(table.loc[table.index > first_day, treated].values.mean())
     # y_hat is (chain, draw, test day, treated unit); datapost_treated is (test day,
-    # treated unit).
-    predicted = fit.post_pred["posterior_predictive"]["y_hat"].values
+    # treated unit). From CausalPy 0.9, `post_pred` holds only the draws of `mu`, so
+    # the posterior predictive comes from the model.
+    try:
+        draws = fit.post_pred["posterior_predictive"]
+    except KeyError:
+        fit_09 = cast("_CausalPy09Fit", fit)
+        draws = fit_09.model.predict(X=fit_09.post_design["control"])[
+            "posterior_predictive"
+        ]
+    predicted = draws["y_hat"].values
     gaps = (fit.datapost_treated.values - predicted) * unit_scale
     level = gaps.reshape(-1, gaps.shape[2] * gaps.shape[3]).mean(axis=1)
     pct = level / (observed_mean - level)

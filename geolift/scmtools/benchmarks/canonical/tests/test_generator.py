@@ -60,7 +60,7 @@ class GeneratorTest(unittest.TestCase):
     def test_homogeneous_lift_is_exactly_effect(self) -> None:
         # Equal lifts give exactly `effect`, not a rounded pooled ratio.
         for n_treated, effect, seed in itertools.product(
-            (5, 25), (0.05, 0.10, 0.15), range(10)
+            (5, 25), (0.05, 0.10, 0.15, -0.05, -0.10, -0.15), range(10)
         ):
             p = gen.generate(
                 GeneratorConfig(),
@@ -72,6 +72,27 @@ class GeneratorTest(unittest.TestCase):
                 seed=seed,
             )
             self.assertEqual(p.true_tau, effect, msg=(n_treated, effect, seed))
+
+    def test_a_drop_mirrors_its_lift(self) -> None:
+        # Same seed: same markets and counterfactual, the effect's sign flipped. Under
+        # S5 the larger markets get the larger drops, as they get the larger lifts.
+        for scenario in ("S1", "S5"):
+            lift, drop = (
+                gen.generate(
+                    GeneratorConfig(),
+                    scenario=scenario,
+                    n_treated=25,
+                    n_control=50,
+                    effect=effect,
+                    family="counts",
+                    seed=3,
+                )
+                for effect in (0.10, -0.10)
+            )
+            self.assertEqual(drop.true_cf_mean, lift.true_cf_mean, msg=scenario)
+            self.assertAlmostEqual(drop.true_tau, -lift.true_tau, msg=scenario)
+            treated = sorted(lift.df[lift.df.treat == 1].unit.unique())
+            self.assertEqual(treated, sorted(drop.df[drop.df.treat == 1].unit.unique()))
 
     def test_gaussian_reports_level_scale(self) -> None:
         p = gen.generate(

@@ -61,12 +61,16 @@ def _package_version(name: str) -> str:
 
 
 def _seed(cell: Cell, rep: int) -> int:
+    """The panel seed of a cell's replication. A drop shares the seeds of the lift of
+    the same size, so its panels have the same markets, trends and test markets with
+    the effect's sign flipped, and a gap between lift and drop results comes from the
+    direction rather than the draw."""
     return (
         _BASE_SEED
         + rep
         + 7919 * cell.shape.n_treated
         + 104729 * cell.shape.n_control
-        + 1_299_709 * round(cell.effect * 1000)
+        + 1_299_709 * round(abs(cell.effect) * 1000)
         + _SCEN_OFFSET[cell.scenario]
     )
 
@@ -655,7 +659,7 @@ def _select_cells(args: argparse.Namespace) -> list[Cell]:
     if args.smoke:
         # A genuinely small grid for a quick pilot of the full path.
         return iter_cells(
-            scenarios=("S1",), shapes=(Shape(5, 10),), effects=(0.0, 0.10)
+            scenarios=("S1",), shapes=(Shape(5, 10),), effects=(0.0, 0.10, -0.10)
         )
     # `... or None` so a whitespace/comma-only argument falls back to the default
     # rather than silently selecting zero cells (which would zero the size-gate C).
@@ -733,7 +737,10 @@ def main(argv: Sequence[str] | None = None, plugins: Sequence[Plugin] = ()) -> N
         "--scenarios", default=None, help="comma-separated subset (default: core)"
     )
     p.add_argument(
-        "--effects", default=None, help="comma-separated effect grid override"
+        "--effects",
+        default=None,
+        help="comma-separated effect grid override; negative effects are drops, so "
+        "pass it as `--effects=-0.1,0,0.1`",
     )
     p.add_argument(
         "--shapes",
@@ -757,7 +764,7 @@ def main(argv: Sequence[str] | None = None, plugins: Sequence[Plugin] = ()) -> N
     p.add_argument(
         "--smoke",
         action="store_true",
-        help="tiny pilot: S1, canonical shape, effects {0, 0.10}",
+        help="tiny pilot: S1, shape nt5_nc10, effects {0, 0.10, -0.10}",
     )
     p.add_argument(
         "--merge",
@@ -812,7 +819,7 @@ def main(argv: Sequence[str] | None = None, plugins: Sequence[Plugin] = ()) -> N
             "smoke": args.smoke,
             "seed_formula": (
                 "20260721 + rep + 7919*n_treated + 104729*n_control "
-                "+ 1299709*round(effect*1000) + (scenario_index+1)*10000000"
+                "+ 1299709*round(abs(effect)*1000) + (scenario_index+1)*10000000"
             ),
             **(
                 {

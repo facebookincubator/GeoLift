@@ -4,8 +4,9 @@
 # LICENSE file in the root directory of this source tree.
 
 import unittest
+from typing import cast
 
-from .. import scoring
+from .. import report, scoring
 from ..contract import Estimate
 from ..scoring import CellScore
 
@@ -226,6 +227,21 @@ class GateAndRankingTest(unittest.TestCase):
     def test_mde80_interpolation(self) -> None:
         mde = scoring.mde80([(0.0, 0.05), (0.05, 0.5), (0.10, 0.9)])
         self.assertAlmostEqual(_req(mde), 0.0875, places=4)
+
+    def test_mde80_is_separate_for_lifts_and_drops(self) -> None:
+        def lift_and_drop(cells: list[CellScore]) -> tuple[object, object]:
+            ((*_, lift, drop),) = report.mde_rows(cells)
+            return lift, drop
+
+        curve = [(0.0, 0.05), (0.05, 0.5), (0.10, 0.9), (-0.05, 0.3), (-0.10, 0.6)]
+        cells = [_cs(0.1, 0.1, effect=e, power=p) for e, p in curve]
+        lift, drop = lift_and_drop(cells)
+        self.assertAlmostEqual(cast(float, lift), 0.0875)
+        self.assertIsNone(drop)  # drops reach only 60% power
+        cells.append(_cs(0.1, 0.1, effect=-0.15, power=1.0))
+        self.assertAlmostEqual(cast(float, lift_and_drop(cells)[1]), -0.125)
+        lifts_only = [c for c in cells if c.effect >= 0]
+        self.assertIsNone(lift_and_drop(lifts_only)[1])  # no drop cells: not measured
 
     def test_mde80_unreached(self) -> None:
         self.assertIsNone(scoring.mde80([(0.0, 0.1), (0.10, 0.5)]))

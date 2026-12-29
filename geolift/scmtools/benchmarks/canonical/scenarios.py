@@ -8,8 +8,8 @@
 Each scenario is a set of overrides on the generator's default constants; the
 overrides live here as the single source of truth. The shape grid and effect grid
 combine with the scenarios to enumerate the cells a method is scored on: 4 core
-scenarios x 8 shapes x 4 effects = 128 core cells, with the two optional scenarios
-adding 64 more.
+scenarios x 8 shapes x 7 effects = 224 core cells, with the two optional scenarios
+adding 112 more.
 
 Overrides are plain ``field -> value`` maps against ``generator.GeneratorConfig``;
 ``generator`` applies them (this module stays free of the generator to avoid an
@@ -89,8 +89,11 @@ OPTIONAL_SCENARIOS: tuple[str, ...] = tuple(
     s.name for s in _SCENARIO_LIST if not s.core
 )
 
-# Effect grid: 0 gives size, the rest trace power (relative fractions).
-EFFECTS: tuple[float, ...] = (0.0, 0.05, 0.10, 0.15)
+# Effect grid (relative fractions): 0 gives size, the lifts and the drops that mirror
+# them trace power both ways, so a method that detects only one direction shows it.
+# The lifts come first: they are the grid `results/` was run on.
+LIFTS: tuple[float, ...] = (0.05, 0.10, 0.15)
+EFFECTS: tuple[float, ...] = (0.0, *LIFTS, *(-lift for lift in LIFTS))
 
 
 @dataclass(frozen=True)
@@ -141,7 +144,7 @@ def iter_cells(
     shapes: tuple[Shape, ...] | None = None,
     effects: tuple[float, ...] | None = None,
 ) -> list[Cell]:
-    """Enumerate the cells to run. Defaults to the 128 core cells; ``include_optional``
+    """Enumerate the cells to run. Defaults to the 224 core cells; ``include_optional``
     adds the two optional scenarios, S5/S6. Explicit ``scenarios`` / ``shapes`` /
     ``effects`` override the defaults (for pilots)."""
     if scenarios is None:

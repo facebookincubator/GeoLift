@@ -32,7 +32,7 @@ from ...plugins import Plugin
 from .. import adapters, report, runner
 from ..contract import Estimate
 from ..generator import generate, GeneratorConfig
-from ..scenarios import Cell, Shape
+from ..scenarios import Cell, iter_cells, Shape
 from ..scoring import attach_size, CellScore, score_cell
 
 _ARTIFACTS = (
@@ -674,6 +674,15 @@ class RunnerSmokeTest(unittest.TestCase):
         self.assertEqual(runner._seed(c, 3), runner._seed(c, 3))
         self.assertNotEqual(runner._seed(c, 3), runner._seed(c, 4))
 
+    def test_a_drop_shares_its_lifts_seeds(self) -> None:
+        lift, drop = (Cell("S3", Shape(25, 75), e) for e in (0.15, -0.15))
+        self.assertEqual(runner._seed(drop, 7), runner._seed(lift, 7))
+        null = Cell("S3", Shape(25, 75), 0.0)
+        self.assertNotEqual(runner._seed(null, 7), runner._seed(lift, 7))
+        # numpy rejects negative seeds; drops must not push any cell below 0
+        cells = iter_cells(include_optional=True)
+        self.assertGreater(min(runner._seed(c, 0) for c in cells), 0)
+
     def test_whitespace_scenarios_falls_back_to_default(self) -> None:
         # A comma/whitespace-only --scenarios must not silently select zero cells.
         ns = argparse.Namespace(
@@ -683,7 +692,7 @@ class RunnerSmokeTest(unittest.TestCase):
             include_optional=False,
             shapes="",
         )
-        self.assertEqual(len(runner._select_cells(ns)), 128)
+        self.assertEqual(len(runner._select_cells(ns)), 224)
 
     def test_shapes_restricts_the_selected_cells(self) -> None:
         ns = argparse.Namespace(
@@ -695,7 +704,7 @@ class RunnerSmokeTest(unittest.TestCase):
         )
         cells = runner._select_cells(ns)
         self.assertEqual({c.shape for c in cells}, {Shape(1, 10)})
-        self.assertEqual(len(cells), 4)  # one shape x four effects
+        self.assertEqual(len(cells), 7)  # one shape x seven effects
 
 
 class PermutationInversionCapTest(unittest.TestCase):

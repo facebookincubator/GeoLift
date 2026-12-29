@@ -1,10 +1,10 @@
 # GeoLift simulations (`canonical`)
 
-This suite tests each method against the problems real geo studies run into. Each simulated daily panel has 90 pre-period and 30 test days. S1 Baseline is the plain panel, and S2 Dependence, S3 Robustness, S4 Interference, S5 Heterogeneity and S6 Confounding each add one difficulty. Every scenario runs eight shapes (1 test market with 10 or 30 controls, 5 with 3, 10 or 15, and 25 with 13, 50 or 75) at 0, 5, 10 and 15% lift, with 1,000 replications per cell, and every method reads the same panels. The [Benchmarks page](https://facebookincubator.github.io/GeoLift/benchmarks.html) describes each scenario. Setup, method names and scoring are in the [benchmarks README](../README.md).
+This suite tests each method against the problems real geo studies run into. Each simulated daily panel has 90 pre-period and 30 test days. S1 Baseline is the plain panel, and S2 Dependence, S3 Robustness, S4 Interference, S5 Heterogeneity and S6 Confounding each add one difficulty. Every scenario runs eight shapes (1 test market with 10 or 30 controls, 5 with 3, 10 or 15, and 25 with 13, 50 or 75) at no effect, at 5, 10 and 15% lifts and at 5, 10 and 15% drops, with 1,000 replications per cell, and every method reads the same panels. Each drop reads the same simulated markets as the lift of the same size, with the effect's sign flipped, so a method that detects lifts but misses drops shows it, and the gap between them comes from the direction rather than different draws. The [Benchmarks page](https://facebookincubator.github.io/GeoLift/benchmarks.html) describes each scenario. Setup, method names and scoring are in the [benchmarks README](../README.md).
 
 ## Run
 
-Reproduce the `canonical` suite in `results/no_library_designs/`:
+Run the full grid, lifts and drops:
 
 ```bash
 python -m geolift.scmtools.benchmarks.canonical.runner --include-optional --reps 1000 \
@@ -12,7 +12,9 @@ python -m geolift.scmtools.benchmarks.canonical.runner --include-optional --reps
     --workers 32 --out-dir runs/canonical --raw-out runs/canonical/raw.csv
 ```
 
-Smoke test (S1, one shape, 0 and 10% lift, two replications; about two minutes):
+`results/no_library_designs/` has only the no-effect and lift cells, from before the grid had drops. To reproduce them alone, add `--effects=0,0.05,0.1,0.15` to the command; drops are negative effects, so write the flag with `=`.
+
+Smoke test (S1, one shape, no effect, a 10% lift and a 10% drop, two replications):
 
 ```bash
 python -m geolift.scmtools.benchmarks.canonical.runner --smoke --reps 2 --workers 2 --out-dir runs/canonical_smoke
@@ -22,7 +24,7 @@ Running a command again with the same `--out-dir` resumes from its finished cell
 
 ## Cost
 
-About 6,400 core-hours. CausalPy, at about 2,900, is the most expensive method.
+About 11,200 core-hours for the full grid, estimated as seven-fourths of the 6,400 that the four effects behind `results/` took. CausalPy, at about 2,900 of those 6,400, is the most expensive method.
 
 ## Notes
 

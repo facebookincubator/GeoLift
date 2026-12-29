@@ -79,8 +79,9 @@ class GeneratorConfig:
     # Loading shift (S6): treated units' factor loadings shifted by +loading_shift.
     loading_shift_enabled: bool = False
     loading_shift: float = 1.0
-    # Effect heterogeneity (S5): sd(tau_i) = het_sd_frac * taubar, size-correlated by
-    # het_corr in [0, 1]. Defaults to homogeneous.
+    # Effect heterogeneity (S5): sd(tau_i) = het_sd_frac * |taubar|, size-correlated by
+    # het_corr in [0, 1], so larger units get larger lifts or larger drops. Defaults to
+    # homogeneous.
     het_sd_frac: float = 0.0
     het_corr: float = 0.0
 
@@ -147,8 +148,9 @@ def _per_unit_tau(
     sizes: np.ndarray,
 ) -> np.ndarray:
     """Per-treated-unit relative effects with equal-weight mean exactly ``effect``.
-    Homogeneous unless ``het_sd_frac > 0``, when sd(tau_i) = het_sd_frac * effect and
-    the dispersion tilts toward the standardized ``sizes`` signal by ``het_corr``."""
+    Homogeneous unless ``het_sd_frac > 0``, when sd(tau_i) = het_sd_frac * |effect| and
+    the dispersion tilts toward the standardized ``sizes`` signal by ``het_corr``, in
+    the effect's direction: larger units get larger lifts, or larger drops."""
     if n_treated == 1 or het_sd_frac == 0.0 or effect == 0.0:
         return np.full(n_treated, effect)
     noise = rng.standard_normal(n_treated)

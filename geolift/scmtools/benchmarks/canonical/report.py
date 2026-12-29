@@ -12,7 +12,7 @@ Turns the per-cell scorecard into the three main artifacts plus the supplement:
                         drops and the gate flag.
   3. Power curves    -- per (method, scenario, shape): tau vs. power and the
                         wrong-sign rate (long CSV for external plotting) plus the
-                        interpolated MDE80.
+                        interpolated MDE80 for lifts and for drops.
 Supplement: the full per-cell scorecard CSV and the performance-profile ratios.
 
 Plots are rendered externally from the CSVs (the suite stays plotting-dependency-free
@@ -205,7 +205,7 @@ _POWER_COLS = [
     "mc_se",
     "wrong_sign_rate",
 ]
-_MDE_COLS = ["method", "scenario", "shape", "mde80"]
+_MDE_COLS = ["method", "scenario", "shape", "mde80_lift", "mde80_drop"]
 
 
 def power_rows(scores: list[CellScore]) -> list[list[object]]:
@@ -232,18 +232,28 @@ def power_rows(scores: list[CellScore]) -> list[list[object]]:
 
 
 def mde_rows(scores: list[CellScore]) -> list[list[object]]:
-    """Interpolated MDE80 per (method, scenario, shape)."""
-    curves: dict[tuple[str, str, str], list[tuple[float, float]]] = {}
+    """Interpolated MDE80 per (method, scenario, shape), for lifts and for drops: the
+    smallest lift, and the smallest drop as a negative effect, reaching 80% power, each
+    from the no-effect cell and the cells on its side of 0. None when that side never
+    reaches 80% or has no cells."""
+    lifts: dict[tuple[str, str, str], list[tuple[float, float]]] = {}
+    drops: dict[tuple[str, str, str], list[tuple[float, float]]] = {}
     for s in scores:
         if s.power is None:
             continue
-        curves.setdefault((s.method, s.scenario, s.shape_label), []).append(
-            (s.effect, s.power)
-        )
-    return [
-        [method, scenario, shape, mde80(pts)]
-        for (method, scenario, shape), pts in sorted(curves.items())
-    ]
+        key = (s.method, s.scenario, s.shape_label)
+        lifts.setdefault(key, [])
+        drops.setdefault(key, [])
+        if s.effect >= 0.0:
+            lifts[key].append((s.effect, s.power))
+        if s.effect <= 0.0:
+            drops[key].append((-s.effect, s.power))
+    rows: list[list[object]] = []
+    for key in sorted(lifts):
+        drop = mde80(drops[key]) if any(e > 0.0 for e, _ in drops[key]) else None
+        lift = mde80(lifts[key]) if any(e > 0.0 for e, _ in lifts[key]) else None
+        rows.append([*key, lift, None if drop is None else -drop])
+    return rows
 
 
 # --------------------------------------------------------------------------- #

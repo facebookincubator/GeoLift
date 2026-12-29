@@ -10,12 +10,12 @@ from .. import scenarios as sc
 
 class ScenariosTest(unittest.TestCase):
     def test_core_cell_count(self) -> None:
-        # 4 core scenarios x 8 shapes x 4 effects.
-        self.assertEqual(len(sc.iter_cells()), 128)
+        # 4 core scenarios x 8 shapes x 7 effects.
+        self.assertEqual(len(sc.iter_cells()), 224)
 
     def test_optional_cell_count(self) -> None:
-        # + 2 optional scenarios x 8 shapes x 4 effects.
-        self.assertEqual(len(sc.iter_cells(include_optional=True)), 192)
+        # + 2 optional scenarios x 8 shapes x 7 effects.
+        self.assertEqual(len(sc.iter_cells(include_optional=True)), 336)
 
     def test_eight_shapes(self) -> None:
         self.assertEqual(len(sc.SHAPES), 8)
@@ -28,7 +28,8 @@ class ScenariosTest(unittest.TestCase):
         self.assertEqual(sc.n_size_tests(include_optional=True), 48)
 
     def test_effect_grid(self) -> None:
-        self.assertEqual(sc.EFFECTS, (0.0, 0.05, 0.10, 0.15))
+        # No effect, the lifts results/ was run on, then the drops that mirror them.
+        self.assertEqual(sc.EFFECTS, (0.0, 0.05, 0.10, 0.15, -0.05, -0.10, -0.15))
 
     def test_canonical_shape(self) -> None:
         self.assertEqual(sc.CANONICAL_SHAPE, sc.Shape(25, 50))

@@ -21,12 +21,8 @@ METHODS: dict[str, tuple[str, str]] = {
     "GeoLift-Legacy": ("GeoLift-Legacy", "GeoLift-Legacy"),
     "MeridianGeoX": ("GeoX (TBR)", "Other tools"),
 }
-SUITE = {"canonical": "canonical", "geox": "geox_designed", "tw": "tw_sim_v3_neutral"}
-FOLDER = {
-    "canonical": "no_library_designs",
-    "tw": "no_library_designs",
-    "geox": "library_designs/geox",
-}
+SUITE = {"canonical": "canonical", "tw": "tw_sim_v3_neutral"}
+FOLDER = "no_library_designs"
 COLUMNS = [
     "suite",
     "method",
@@ -79,7 +75,7 @@ def _write(root: str, studies: dict[str, dict[str, dict[str, dict]]]) -> str:
     for tab, methods in studies.items():
         for method, cells in methods.items():
             for cell_id, row in cells.items():
-                rows.setdefault(FOLDER[tab], []).append(
+                rows.setdefault(FOLDER, []).append(
                     {**row, "suite": SUITE[tab], "method": method, "cell_id": cell_id}
                 )
     for folder, folder_rows in rows.items():
@@ -96,7 +92,6 @@ def _write(root: str, studies: dict[str, dict[str, dict[str, dict]]]) -> str:
 def _studies() -> dict[str, dict[str, dict[str, dict]]]:
     return {
         "canonical": _study(sc_rmse=(0.10, 0.12), legacy_rmse=(0.10, 0.10)),
-        "geox": _study(sc_rmse=(0.004, 0.004), legacy_rmse=(0.001, 0.001)),
         "tw": _study(sc_rmse=(0.20, 0.20), legacy_rmse=(0.25, 0.25)),
     }
 
@@ -133,7 +128,7 @@ class SiteTablesTest(unittest.TestCase):
 
     def test_all_is_the_geometric_mean_of_matched_study_ratios(self) -> None:
         sc = self._tables(_studies())["all", "median", "SC"]
-        expected = math.exp((math.log(0.11 / 0.10) + math.log(4.0) + math.log(0.8)) / 3)
+        expected = math.exp((math.log(0.11 / 0.10) + math.log(0.8)) / 2)
         self.assertAlmostEqual(_float(sc, "rmse"), expected)
         self.assertEqual(sc["rmse_shown"], f"{expected:.2f}×")
 
@@ -141,17 +136,18 @@ class SiteTablesTest(unittest.TestCase):
         studies = _studies()
         studies["canonical"]["SC"]["lift"]["rmse"] = ""
         sc = self._tables(studies)["all", "median", "SC"]
-        expected = math.exp((math.log(0.10 / 0.10) + math.log(4.0) + math.log(0.8)) / 3)
+        expected = math.exp((math.log(0.10 / 0.10) + math.log(0.8)) / 2)
         self.assertAlmostEqual(_float(sc, "rmse"), expected)
 
     def test_all_rates_are_points_from_each_study_target(self) -> None:
         studies = _studies()
-        for cell in studies["geox"]["SC"].values():
+        for cell in studies["tw"]["SC"].values():
             cell["coverage"] = 0.92
+            cell["size"] = 0.08
         sc = self._tables(studies)["all", "median", "SC"]
-        self.assertAlmostEqual(_float(sc, "coverage"), 0.02 / 3)
-        self.assertEqual(sc["coverage_shown"], "+0.7 pts")
-        self.assertAlmostEqual(_float(sc, "false_positive_rate"), -0.05 / 3)
+        self.assertAlmostEqual(_float(sc, "coverage"), -0.03 / 2)
+        self.assertEqual(sc["coverage_shown"], "−1.5 pts")
+        self.assertAlmostEqual(_float(sc, "false_positive_rate"), 0.03 / 2)
 
     def test_better_than_legacy_counts_strict_wins_on_shown_values(self) -> None:
         studies = _studies()
@@ -163,7 +159,7 @@ class SiteTablesTest(unittest.TestCase):
         self.assertEqual(
             rows["tw", "median", "GeoLift-Legacy"]["better_than_legacy"], "ref"
         )
-        self.assertEqual(rows["geox", "median", "SC"]["better_wins"], 0)
+        self.assertEqual(rows["canonical", "median", "SC"]["better_wins"], 0)
 
     def test_gray_values(self) -> None:
         studies = _studies()
@@ -173,8 +169,8 @@ class SiteTablesTest(unittest.TestCase):
         self.assertTrue(rows["tw", "median", "SC"]["gray"])
         self.assertFalse(rows["canonical", "median", "SC"]["gray"])
         self.assertTrue(rows["all", "median", "SC"]["gray"])
-        self.assertTrue(rows["canonical", "median", "GeoX (TBR)"]["gray"])
-        self.assertFalse(rows["geox", "median", "GeoX (TBR)"]["gray"])
+        for tab in ("canonical", "tw", "all"):
+            self.assertTrue(rows[tab, "median", "GeoX (TBR)"]["gray"], tab)
 
     def test_large_ratios_on_all(self) -> None:
         studies = _studies()
@@ -197,7 +193,7 @@ class SiteTablesTest(unittest.TestCase):
         self.assertEqual(canonical, ["SC", "GeoLift-Legacy", "GeoX (TBR)"])
         self.assertEqual(
             [r["tab"] for r in rows][::3],
-            ["canonical", "canonical", "tw", "tw", "geox", "geox", "all", "all"],
+            ["canonical", "canonical", "tw", "tw", "all", "all"],
         )
 
     def test_rounding_is_half_away_from_zero(self) -> None:
@@ -207,10 +203,8 @@ class SiteTablesTest(unittest.TestCase):
         self.assertEqual(
             site_tables.shown("all", "false_positive_rate", -0.0905)[0], "−9.1 pts"
         )
-        self.assertEqual(site_tables.shown("geox", "coverage", 0.996), (">99%", 99.6))
-        self.assertEqual(
-            site_tables.shown("geox", "interval_score", 0.01235)[0], "1.24"
-        )
+        self.assertEqual(site_tables.shown("tw", "coverage", 0.996), (">99%", 99.6))
+        self.assertEqual(site_tables.shown("tw", "interval_score", 1.235)[0], "1.24")
 
     def test_incomplete_results_raise(self) -> None:
         missing = _studies()
@@ -218,8 +212,8 @@ class SiteTablesTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "no SC cells in the tw study"):
             self._tables(missing)
         uneven = _studies()
-        del uneven["geox"]["SC"]["lift"]
-        with self.assertRaisesRegex(ValueError, "SC's cells in the geox study differ"):
+        del uneven["tw"]["SC"]["lift"]
+        with self.assertRaisesRegex(ValueError, "SC's cells in the tw study differ"):
             self._tables(uneven)
 
     def test_unreadable_results_exit(self) -> None:
@@ -228,10 +222,10 @@ class SiteTablesTest(unittest.TestCase):
 
     def test_non_positive_ratio_raises(self) -> None:
         studies = _studies()
-        for cell in studies["geox"]["GeoLift-Legacy"].values():
+        for cell in studies["tw"]["GeoLift-Legacy"].values():
             cell["bias"] = 0.0
         with self.assertRaisesRegex(
-            ValueError, "geox SC abs_bias: a ratio needs positive values"
+            ValueError, "tw SC abs_bias: a ratio needs positive values"
         ):
             self._tables(studies)
 
@@ -243,11 +237,11 @@ class SiteTablesTest(unittest.TestCase):
         site_tables.write(site_tables.tables(site_tables.read(root), METHODS), out)
         with open(out, encoding="utf-8") as f:
             rows = list(csv.DictReader(f))
-        self.assertEqual(len(rows), 4 * 2 * len(METHODS))
+        self.assertEqual(len(rows), 3 * 2 * len(METHODS))
         self.assertIn("better_than_legacy", rows[0])
 
     def test_studies_and_alphas_match_rescore(self) -> None:
         for folder, suites in site_tables.FOLDERS.items():
             self.assertTrue(set(suites) <= set(rescore.FOLDERS[folder]))
             for suite, tab in suites.items():
-                self.assertEqual(site_tables.ALPHA[tab], rescore.suite_alpha(suite))
+                self.assertEqual(site_tables.ALPHA[tab], rescore.ALPHA)

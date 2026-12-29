@@ -45,7 +45,6 @@ include = ["geolift*"]
     "datasets/data/*.csv",
     "datasets/description/*.rst",
     "tests/snapshots/*.csv",
-    "benchmarks/geox/README.md",
     "benchmarks/external/r/*.R",
     "benchmarks/triplewhale/*.R",
 ]

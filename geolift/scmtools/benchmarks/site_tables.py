@@ -8,14 +8,13 @@
     site_tables RESULTS_DIR OUT_CSV
 
 RESULTS_DIR is a ``results/`` folder: this package's, or a ``rescore`` output with the
-same folders. Its ``no_library_designs/cells.csv(.gz)`` holds the GeoLift (``canonical``)
-and Triple Whale (``tw_sim_v3_neutral``) simulations, and ``library_designs/geox/``
-the GeoX simulations with GeoX's own designs (``geox_designed``); ``geox_neutral`` is not
-on the page. OUT_CSV gets one row per tab, statistic and method, with every value the
-table shows.
+same folders. Its ``no_library_designs/cells.csv(.gz)`` holds the page's two studies:
+the GeoLift (``canonical``) and Triple Whale (``tw_sim_v3_neutral``) simulations. Every
+test in them has test markets that no library chose. OUT_CSV gets one row per tab, statistic and
+method, with every value the table shows.
 
-Tabs: one per study (``canonical``, ``tw``, ``geox``, the page's order) and ``all``. Statistics: the
-``median`` or the ``mean`` over each study's cells.
+Tabs: one per study (``canonical``, ``tw``, the page's order) and ``all``. Statistics:
+the ``median`` or the ``mean`` over each study's cells.
 
 Study tabs: each method's median (or mean) over the cells where it has a value of
 coverage, interval score, CI width, RMSE and absolute bias (each cell's bias without its
@@ -23,17 +22,17 @@ sign), at every effect size; the false positive rate (``size``) over the no-effe
 only. Values are in the cells files' units: fractions of lift, and the raw interval
 score.
 
-All: each study a third. Interval score, CI width, RMSE and absolute bias are each
+All: each study a half. Interval score, CI width, RMSE and absolute bias are each
 method's study median (or mean) over GeoLift-Legacy's, both over the cells where both
 have a value, combined across the studies by their geometric mean (Fleming & Wallace,
 1986). Coverage and false positive rate are the average over the studies of each study's
-value minus its nominal or target, in fractions: 0.90 and 0.10 on GeoX, 0.95 and 0.05
-elsewhere. A value missing in any study leaves the All value empty.
+value minus its nominal or target, in fractions: 0.95 and 0.05. A value missing in any
+study leaves the All value empty.
 
 Shown: each value as the table prints it, rounded half away from zero: on the study
 tabs, coverage and false positive rate in percent to one decimal (coverage above 99% as
-">99%"), interval score to two decimals (times 100 on GeoX), and CI width, RMSE and
-absolute bias in percentage points to one decimal (two on GeoX); on All, ratios to two
+">99%"), interval score to two decimals, and CI width, RMSE and
+absolute bias in percentage points to one decimal; on All, ratios to two
 decimals and points to one.
 
 Better than Legacy: how many of the six columns where both have a value a method beats
@@ -43,8 +42,8 @@ count. On the study tabs each method's values cover only its own cells with a va
 GeoLift-Legacy's every cell.
 
 Gray: a study value is gray when more than half of the method's cells with a value have
-more than 5% of fits without an interval, and GeoX (TBR) is gray outside the GeoX
-study, whose tests it didn't design; a method gray in any study is gray on All. Large:
+more than 5% of fits without an interval. GeoX (TBR) is gray in every study, because it
+is meant for tests that GeoX designed. A method gray in any study is gray on All. Large:
 the All ratios of 2 or more, before rounding, that are not gray (the table's dagger).
 
 Rows run in the table's default order within each tab, statistic and group: Better than
@@ -67,11 +66,13 @@ logger: logging.Logger = logging.getLogger(__name__)
 
 # results/ folder -> the page's studies in it, suite -> tab
 FOLDERS: dict[str, dict[str, str]] = {
-    "no_library_designs": {"canonical": "canonical", "tw_sim_v3_neutral": "tw"},
-    "library_designs/geox": {"geox_designed": "geox"},
+    "no_library_designs": {
+        "canonical": "canonical",
+        "tw_sim_v3_neutral": "tw",
+    },
 }
-TABS: tuple[str, ...] = ("canonical", "tw", "geox")
-ALPHA: dict[str, float] = {"canonical": 0.05, "tw": 0.05, "geox": 0.10}
+TABS: tuple[str, ...] = ("canonical", "tw")
+ALPHA: dict[str, float] = {"canonical": 0.05, "tw": 0.05}
 STATS: dict[str, Callable[[list[float]], float]] = {
     "median": statistics.median,
     "mean": statistics.mean,
@@ -102,7 +103,7 @@ METHODS: dict[str, tuple[str, str]] = {
 }
 GROUPS: tuple[str, ...] = ("GeoLift", "GeoLift-Legacy", "Other tools")
 # methods gray in the studies whose tests they didn't design
-OFF_DESIGN: dict[str, tuple[str, ...]] = {"MeridianGeoX": ("canonical", "tw")}
+OFF_DESIGN: dict[str, tuple[str, ...]] = {"MeridianGeoX": TABS}
 # the table's columns: name, cells column, and whether All shows a ratio to GeoLift-Legacy
 COLUMNS: tuple[tuple[str, str, bool], ...] = (
     ("coverage", "coverage", False),
@@ -157,7 +158,7 @@ def _rows(path: str) -> tuple[list[str], list[dict[str, str]]]:
 
 
 def read(results_dir: str) -> dict[tuple[str, str], Cells]:
-    """(tab, method) -> cell_id -> row, for the page's studies, from both folders."""
+    """(tab, method) -> cell_id -> row, for the page's studies."""
     cells: dict[tuple[str, str], Cells] = {}
     for folder, suites in FOLDERS.items():
         path = cells_path(results_dir, folder)
@@ -264,12 +265,11 @@ def shown(tab: str, column: str, value: float | None) -> tuple[str, float | None
         r = round_half_up(value, 2)
         return f"{r:.2f}×", r
     if column == "interval_score":
-        r = round_half_up(value, 2, 100 if tab == "geox" else 1)
+        r = round_half_up(value, 2)
         return f"{r:.2f}", r
     if column in ("ci_width", "rmse", "abs_bias"):
-        digits = 2 if tab == "geox" else 1
-        r = round_half_up(value, digits, 100)
-        return f"{r:.{digits}f} pp", r
+        r = round_half_up(value, 1, 100)
+        return f"{r:.1f} pp", r
     r = round_half_up(value, 1, 100)
     return (">99%" if column == "coverage" and value > 0.99 else f"{r:.1f}%"), r
 

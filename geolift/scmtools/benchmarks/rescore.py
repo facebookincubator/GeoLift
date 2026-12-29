@@ -9,12 +9,10 @@
 
 RAW_DIR holds one folder per suite of ``*.csv.gz`` files with one row per fit. OUT_DIR
 gets the ``results/`` folder of each suite found (``FOLDERS``), each with its own two
-files: ``no_library_designs`` for the suites on holdouts no library chose and
-``library_designs/geox`` for ``geox_designed``, on the holdouts GeoX's walkthrough
-design chose. Every suite and method is scored by one rule at its suite's alpha, 0.05,
-or 0.10 for ``geox_designed``, which GeoX's design reads at 90%: a fit has an interval
-when its estimate is present and both bounds are finite with the lower below the upper,
-so a zero-width interval is none. ``size`` splits into ``false_lift_rate`` and
+files: ``no_library_designs`` for the suites on holdouts no library chose. Every suite
+and method is scored by one rule at alpha 0.05: a fit has an interval when its estimate
+is present and both bounds are finite with the lower below the upper, so a zero-width
+interval is none. ``size`` splits into ``false_lift_rate`` and
 ``false_drop_rate`` (intervals above and below 0 at no effect), and
 ``wrong_sign_rate`` counts the rejections on the side opposite the planted effect.
 Every metric uses the fits with an interval;
@@ -46,25 +44,19 @@ logger: logging.Logger = logging.getLogger(__name__)
 
 ALPHA: float = 0.05
 NOMINAL: float = 1 - ALPHA
-# Suites read at another alpha: GeoX's walkthrough design reads its tests at 90%.
-SUITE_ALPHA: dict[str, float] = {"geox_designed": 0.10}
 # Adjusts a raw file's fits as read, before scoring (`score_file`'s `prepare`).
 Prepare = Callable[[pd.DataFrame], pd.DataFrame]
 # suite -> (cell keys besides effect and method, MC SE cluster)
 SUITES: dict[str, tuple[list[str], str]] = {
     "canonical": (["scenario", "n_treated", "n_control"], "rep"),
-    "geox_neutral": (["scenario"], "rep"),
     "tw_sim_v3_neutral": (["scenario"], "shop"),
-    "geox_designed": (["scenario"], "rep"),
 }
 # results/ folder -> its suites, by who chose the holdout
 FOLDERS: dict[str, tuple[str, ...]] = {
     "no_library_designs": (
         "canonical",
-        "geox_neutral",
         "tw_sim_v3_neutral",
     ),
-    "library_designs/geox": ("geox_designed",),
 }
 GROUP: dict[str, str] = {
     "S1": "S1_baseline",
@@ -182,10 +174,6 @@ SUMMARY_COLUMNS: list[str] = ID + [
     "worst_cell_id",
     "na_reason",
 ]
-
-
-def suite_alpha(suite: str) -> float:
-    return SUITE_ALPHA.get(suite, ALPHA)
 
 
 def has_interval(t: pd.DataFrame) -> pd.Series:
@@ -487,7 +475,7 @@ def score_cells(
     prepare: dict[str, Prepare] | None = None,
 ) -> pd.DataFrame:
     """The cells of ``suites`` (default every suite), one row per suite, method and
-    cell, each scored at its suite's alpha with each fit at its method's default
+    cell, each scored at alpha 0.05 with each fit at its method's default
     interval: ``inference`` names the one its fits used, "mixed" for
     several, empty for CV rows and outside tools. A neutral-holdout cell pools
     holdouts of every size and carries ``n_treated`` and ``n_control`` only when all
@@ -503,9 +491,7 @@ def score_cells(
             continue
         pattern = os.path.join(glob.escape(raw_dir), glob.escape(suite), "*.csv.gz")
         for p in sorted(glob.glob(pattern)):
-            sc, nas = score_file(
-                p, keys, cluster, suite_alpha(suite), prepare.get(suite)
-            )
+            sc, nas = score_file(p, keys, cluster, prepare=prepare.get(suite))
             sc["applicable"], sc["na_reason"] = True, ""
             nas["applicable"] = False
             parts.append(pd.concat([sc, nas], ignore_index=True).assign(suite=suite))

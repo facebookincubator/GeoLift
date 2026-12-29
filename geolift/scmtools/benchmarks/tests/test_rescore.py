@@ -90,12 +90,7 @@ class RescoreMainTest(unittest.TestCase):
     def _run(
         self, suites: dict[str, pd.DataFrame]
     ) -> tuple[pd.DataFrame, pd.DataFrame]:
-        return self._run_folders(suites)["no_library_designs"]
-
-    def _run_folders(
-        self, suites: dict[str, pd.DataFrame]
-    ) -> dict[str, tuple[pd.DataFrame, pd.DataFrame]]:
-        """Each written results/ folder's cells and summaries."""
+        """The written results/ folder's cells and summaries."""
         with tempfile.TemporaryDirectory() as tmp:
             raw, out = os.path.join(tmp, "raw"), os.path.join(tmp, "out")
             for suite, frame in suites.items():
@@ -103,14 +98,11 @@ class RescoreMainTest(unittest.TestCase):
                 frame.to_csv(os.path.join(raw, suite, "part.csv.gz"), index=False)
             with patch("sys.argv", ["rescore", raw, out]):
                 rescore.main()
-            return {
-                folder: (
-                    pd.read_csv(os.path.join(out, folder, "cells.csv")),
-                    pd.read_csv(os.path.join(out, folder, "metric_summaries.csv")),
-                )
-                for folder in rescore.FOLDERS
-                if os.path.exists(os.path.join(out, folder))
-            }
+            folder = os.path.join(out, "no_library_designs")
+            return (
+                pd.read_csv(os.path.join(folder, "cells.csv")),
+                pd.read_csv(os.path.join(folder, "metric_summaries.csv")),
+            )
 
     def test_cells_and_summaries(self) -> None:
         shape = {"n_treated": 1, "n_control": 10}
@@ -220,34 +212,16 @@ class RescoreMainTest(unittest.TestCase):
         ]
         self.assertEqual(wrong.level.tolist(), ["0.1"])  # by effect, like power
 
-    def test_geox_designed_reads_its_intervals_at_90_percent(self) -> None:
-        """The same fits score at alpha 0.10 as `geox_designed`, in its own folder,
-        and at 0.05 as `geox_neutral`."""
-        shape = {"scenario": "factor", "n_treated": 12, "n_control": 90}
+    def test_interval_only_fits_take_their_se_from_the_interval(self) -> None:
+        shape = {"scenario": "S1", "n_treated": 12, "n_control": 90}
         fits = _raw("SC", 0.0, 20, se=_NAN, **shape)
         fits.loc[0, ["lo", "hi"]] = [0.02, 0.22]  # misses the truth, 0, by 0.02
-        failed_design = _raw("DESIGN", 0.0, 1, se=_NAN, **shape)
-        designed = pd.concat([fits, failed_design]).assign(design_id="d", r2=0.9)
-        out = self._run_folders({"geox_neutral": fits, "geox_designed": designed})
-
-        self.assertEqual(set(out), {"no_library_designs", "library_designs/geox"})
-        neutral = out["no_library_designs"][0].set_index("suite").loc["geox_neutral"]
-        cells = out["library_designs/geox"][0]
-        self.assertEqual(cells.suite.tolist(), ["geox_designed"])  # no DESIGN row
-        g = cells.iloc[0]
-        self.assertEqual(
-            (g.n_reps, g.cell_id), (20, "geox_designed/factor/nt12_nc90/eff0.0")
-        )
-        self.assertEqual(g.inference, "placebo_clt")  # its own routing, unlabelled
+        with_se = fits.assign(se=0.1 / NormalDist().inv_cdf(0.975))
+        g = self._run({"canonical": fits})[0].iloc[0]
+        h = self._run({"canonical": with_se})[0].iloc[0]
         self.assertEqual((g.coverage, g["size"]), (0.95, 0.05))
-        self.assertEqual((neutral.coverage, neutral["size"]), (0.95, 0.05))
-        self.assertAlmostEqual(g.interval_score, 0.2 + (2 / 0.10) * 0.02 / 20)
-        self.assertAlmostEqual(neutral.interval_score, 0.2 + (2 / 0.05) * 0.02 / 20)
-        # interval-only fits: SE is the half-width over the alpha's normal quantile
-        self.assertAlmostEqual(
-            g.se_over_sd / neutral.se_over_sd,
-            NormalDist().inv_cdf(0.975) / NormalDist().inv_cdf(0.95),
-        )
+        self.assertAlmostEqual(g.interval_score, 0.2 + (2 / 0.05) * 0.02 / 20)
+        self.assertAlmostEqual(g.se_over_sd, h.se_over_sd)
 
     def test_unlabelled_sdid_rows_are_named_by_the_multi_treated_default(self) -> None:
         """An unlabelled SDID-family row reads as the bootstrap above one treated
@@ -260,9 +234,7 @@ class RescoreMainTest(unittest.TestCase):
                 _raw("SDID_noTW", 0.0, 4, n_treated=1, **shape),
             ]
         )
-        cells = self._run_folders({"geox_designed": designed})["library_designs/geox"][
-            0
-        ]
+        cells = self._run({"canonical": designed})[0]
         self.assertEqual(
             cells.set_index("method").inference.to_dict(),
             {
@@ -281,12 +253,12 @@ class RescoreMainTest(unittest.TestCase):
     def test_a_default_route_that_disagrees_with_the_raw_engine_fails(self) -> None:
         shape = {"scenario": "factor", "n_treated": 12, "n_control": 90}
         ok = _raw("SDID", 0.0, 2, engine="bootstrap", ci_method="clt", **shape)
-        self._run_folders({"geox_designed": ok})
+        self._run({"canonical": ok})
         wrong = _raw("SDID", 0.0, 2, engine="placebo", ci_method="clt", **shape)
         with self.assertRaisesRegex(
             ValueError, r"SDID\[bootstrap_frozen_clt\]: placebo/clt"
         ):
-            self._run_folders({"geox_designed": wrong})
+            self._run({"canonical": wrong})
 
 
 class RawFileCheckTest(unittest.TestCase):
@@ -301,15 +273,13 @@ class RawFileCheckTest(unittest.TestCase):
                     f.write(data)
             with patch("sys.argv", ["rescore", raw, out]):
                 rescore.main()
-            return pd.read_csv(
-                os.path.join(out, "library_designs", "geox", "cells.csv")
-            )
+            return pd.read_csv(os.path.join(out, "no_library_designs", "cells.csv"))
 
     def _fails(self, data: bytes, message: str) -> None:
         with self.assertRaisesRegex(
-            ValueError, "geox_designed .*part.csv.gz: .*" + message
+            ValueError, "canonical .*part.csv.gz: .*" + message
         ):
-            self._main({"geox_designed/part.csv.gz": data})
+            self._main({"canonical/part.csv.gz": data})
 
     def _csv(self, frame: pd.DataFrame) -> bytes:
         return frame.to_csv(index=False).encode()
@@ -343,9 +313,7 @@ class RawFileCheckTest(unittest.TestCase):
         fits = pd.concat(
             [self._fits("SC_noInt"), self._fits("ASC_noInt"), self._fits("SC")]
         ).assign(engine="placebo", ci_method="clt")
-        cells = self._main(
-            {"geox_designed/part.csv.gz": gzip.compress(self._csv(fits))}
-        )
+        cells = self._main({"canonical/part.csv.gz": gzip.compress(self._csv(fits))})
         self.assertEqual(cells.method.tolist(), ["SC"])
 
     def test_a_labelled_default_that_disagrees_with_the_raw_engine_fails(self) -> None:
@@ -360,8 +328,8 @@ class RawFileCheckTest(unittest.TestCase):
 
     def test_unknown_folders_warn_and_paths_are_escaped(self) -> None:
         data = gzip.compress(self._csv(self._fits()))
-        files = {"geox_designed/part.csv.gz": data, "geox-designed/part.csv.gz": data}
+        files = {"canonical/part.csv.gz": data, "canonical-old/part.csv.gz": data}
         with self.assertLogs(rescore.logger, "WARNING") as logs:
             cells = self._main(files, raw_name="raw[1]")
-        self.assertIn("geox-designed", logs.output[0])
+        self.assertIn("canonical-old", logs.output[0])
         self.assertEqual(cells.n_reps.tolist(), [4])

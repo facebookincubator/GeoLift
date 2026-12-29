@@ -103,6 +103,10 @@ The Triple Whale and canonical runners can also fit an estimator that is not par
 
 - A fit has an interval when its estimate is present, both bounds are finite and the lower bound is below the upper. A zero-width interval counts as none.
 - Every metric uses only the fits with an interval: RMSE, bias, interval score, CI width, SE/SD, coverage, the false positive rate (`size`, the rejection rate at 0% lift) and `power` (the rejection rate at other lifts).
+- A rejection has a direction, and the false positive rate splits by it. At 0% lift, `false_lift_rate` is the share of fits whose interval lies above 0 and `false_drop_rate` the share below 0. They add up to `size`, and a two-sided test should keep each near half the target: 2.5%, or 5% for `geox_designed`. A method can meet the target overall with every false positive on one side, which doubles the error rate for anyone reading the test one way, such as asking whether ads raised sales.
+- At other lifts, `wrong_sign_rate` is the share of fits whose interval lies on the side of 0 opposite the planted effect, so `power` minus `wrong_sign_rate` is the rate of detecting the effect in its own direction.
+- Each study plants effects in one direction: the GeoLift and GeoX simulations plant lifts and the Triple Whale simulations plant drops. A suite's `power` and `wrong_sign_rate` describe detection in that direction only.
+- `results/` doesn't have `false_lift_rate`, `false_drop_rate`, `wrong_sign_rate` or their Monte Carlo standard errors yet. They need the per-fit raw files, which aren't published, so they appear when `results/` is next rescored.
 - `failure_rate` is the share of fits without an interval. `cell_failed` flags cells above 5%, and `metric_summaries.csv.gz` gives each statistic with flagged cells excluded and included.
 - Monte Carlo standard errors cluster by replication, and by shop in the Triple Whale suite.
 

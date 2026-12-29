@@ -82,11 +82,20 @@ class CellScore:
     mc_se_coverage: float | None
     # Rejection of H0: tau == 0 over all reps. `size` is the rate in the method's
     # effect-0 cell of the same scenario, shape, family and scale (`attach_size`);
-    # `power` is this cell's own rate, so it equals `size` at effect 0.
+    # `power` is this cell's own rate, so it equals `size` at effect 0. `size` splits
+    # into false lifts (interval above 0) and false drops (below 0), from the same
+    # cell; `wrong_sign_rate` is this cell's rejections on the side opposite the
+    # effect, None at effect 0.
     size: float | None
     mc_se_size: float | None
+    false_lift_rate: float | None
+    mc_se_false_lift: float | None
+    false_drop_rate: float | None
+    mc_se_false_drop: float | None
     power: float | None
     mc_se_power: float | None
+    wrong_sign_rate: float | None
+    mc_se_wrong_sign: float | None
     mean_width: float | None
     se_over_sd: float | None
 
@@ -113,8 +122,9 @@ def score_cell(
     respective available outputs because its public inference API may reject a fixed
     external assignment while its TBR point estimate remains available. Other methods
     score point metrics on the interval-complete sample. The metric math is the
-    shared ``metrics_core.rep_metrics``. ``size`` is set only at ``effect == 0``;
-    ``attach_size`` fills it on the other effects from that cell."""
+    shared ``metrics_core.rep_metrics``. ``size`` and its split into false lifts and
+    false drops are set only at ``effect == 0``; ``attach_size`` fills them on the
+    other effects from that cell."""
     if len(estimates) != len(true_taus):
         raise ValueError(
             f"estimates ({len(estimates)}) and true_taus ({len(true_taus)}) misaligned"
@@ -179,6 +189,7 @@ def score_cell(
     assignment_applicability = _single_value(
         [e.assignment_applicability for e in estimates]
     )
+    null = effect == 0.0
     return CellScore(
         method=method,
         scenario=scenario,
@@ -216,10 +227,16 @@ def score_cell(
         mc_se_bias=m.mc_se_bias,
         coverage=m.coverage,
         mc_se_coverage=m.mc_se_coverage,
-        size=m.reject_rate if effect == 0.0 else None,
-        mc_se_size=m.mc_se_reject if effect == 0.0 else None,
+        size=m.reject_rate if null else None,
+        mc_se_size=m.mc_se_reject if null else None,
+        false_lift_rate=m.lift_rate if null else None,
+        mc_se_false_lift=m.mc_se_lift if null else None,
+        false_drop_rate=m.drop_rate if null else None,
+        mc_se_false_drop=m.mc_se_drop if null else None,
         power=m.reject_rate,
         mc_se_power=m.mc_se_reject,
+        wrong_sign_rate=m.wrong_sign_rate,
+        mc_se_wrong_sign=m.mc_se_wrong_sign,
         mean_width=m.mean_width,
         se_over_sd=m.se_over_sd,
     )
@@ -232,9 +249,10 @@ def _null_key(s: CellScore) -> tuple[str, str, str, str, str]:
 def attach_size(
     scores: list[CellScore], nulls: list[CellScore] | None = None
 ) -> list[CellScore]:
-    """``scores`` with ``size`` / ``mc_se_size`` copied from each method's effect-0
-    cell of the same scenario, shape, family and scale, looked up in ``nulls`` plus
-    ``scores``; None where that cell is absent."""
+    """``scores`` with ``size``, its split into false lifts and false drops, and their
+    MC SEs copied from each method's effect-0 cell of the same scenario, shape, family
+    and scale, looked up in ``nulls`` plus ``scores``; None where that cell is
+    absent."""
     null_by_key = {_null_key(s): s for s in (nulls or []) + scores if s.effect == 0.0}
     out: list[CellScore] = []
     for s in scores:
@@ -244,6 +262,10 @@ def attach_size(
                 s,
                 size=None if null is None else null.power,
                 mc_se_size=None if null is None else null.mc_se_power,
+                false_lift_rate=None if null is None else null.false_lift_rate,
+                mc_se_false_lift=None if null is None else null.mc_se_false_lift,
+                false_drop_rate=None if null is None else null.false_drop_rate,
+                mc_se_false_drop=None if null is None else null.mc_se_false_drop,
             )
         )
     return out

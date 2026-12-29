@@ -187,6 +187,39 @@ class RescoreMainTest(unittest.TestCase):
             ["too few"],
         )
 
+    def test_rejections_split_by_direction(self) -> None:
+        shape = {"n_treated": 1, "n_control": 10}
+        null = _raw("SDID[placebo_clt]", 0.0, 4, **shape)
+        # a false lift each in reps 0 and 1, a false drop in rep 2, none in rep 3
+        null["lo"] = [0.05, 0.01, -0.20, -0.05]
+        null["hi"] = [0.15, 0.20, -0.05, 0.05]
+        lift = _raw("SDID[placebo_clt]", 0.1, 4, **shape)
+        # a wrong-sign drop in rep 0 and a detected lift in rep 1
+        lift["lo"] = [-0.30, 0.05, -0.05, 0.0]
+        lift["hi"] = [-0.10, 0.20, 0.25, 0.20]
+        cells, summaries = self._run({"canonical": pd.concat([null, lift])})
+
+        by = cells.set_index("effect")
+        n = by.loc[0.0]
+        self.assertEqual(
+            (n["size"], n.false_lift_rate, n.false_drop_rate), (0.75, 0.5, 0.25)
+        )
+        self.assertAlmostEqual(
+            n.mc_se_false_lift,
+            rescore.clustered_se(np.array([1.0, 1, 0, 0]), np.arange(4)),
+        )
+        self.assertTrue(math.isnan(n.wrong_sign_rate))
+        e = by.loc[0.1]
+        self.assertEqual((e.power, e.wrong_sign_rate), (0.5, 0.25))
+        self.assertTrue(math.isnan(e.false_lift_rate))
+        self.assertTrue(math.isnan(e.false_drop_rate))
+        wrong = summaries[
+            (summaries.metric == "wrong_sign_rate")
+            & (summaries.grouping == "overall")
+            & (summaries.failed_cells == "included")
+        ]
+        self.assertEqual(wrong.level.tolist(), ["0.1"])  # by effect, like power
+
     def test_geox_designed_reads_its_intervals_at_90_percent(self) -> None:
         """The same fits score at alpha 0.10 as `geox_designed`, in its own folder,
         and at 0.05 as `geox_neutral`."""

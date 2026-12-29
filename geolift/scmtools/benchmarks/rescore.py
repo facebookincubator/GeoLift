@@ -14,7 +14,10 @@ files: ``no_library_designs`` for the suites on holdouts no library chose and
 design chose. Every suite and method is scored by one rule at its suite's alpha, 0.05,
 or 0.10 for ``geox_designed``, which GeoX's design reads at 90%: a fit has an interval
 when its estimate is present and both bounds are finite with the lower below the upper,
-so a zero-width interval is none. Every metric uses the fits with an interval;
+so a zero-width interval is none. ``size`` splits into ``false_lift_rate`` and
+``false_drop_rate`` (intervals above and below 0 at no effect), and
+``wrong_sign_rate`` counts the rejections on the side opposite the planted effect.
+Every metric uses the fits with an interval;
 ``failure_rate`` is the share without one, and ``cell_failed`` flags a rate above 0.05.
 MC SEs cluster by shop in Triple Whale and by replication elsewhere. Each fit is read at
 its method's default interval only, one row per method and cell. Cells are keyed by the
@@ -123,6 +126,12 @@ CELL_COLUMNS: list[str] = [
     "size",
     "power",
     "mc_se_reject",
+    "false_lift_rate",
+    "mc_se_false_lift",
+    "false_drop_rate",
+    "mc_se_false_drop",
+    "wrong_sign_rate",
+    "mc_se_wrong_sign",
     "mean_width",
     "se_over_sd",
     "mae",
@@ -131,8 +140,11 @@ METRICS: list[str] = [
     "rmse",
     "interval_score",
     "size",
+    "false_lift_rate",
+    "false_drop_rate",
     "coverage",
     "power",
+    "wrong_sign_rate",
     "bias",
     "variance",
     "se_over_sd",
@@ -234,6 +246,8 @@ def score_cell(t: pd.DataFrame, alpha: float, cluster: str) -> dict[str, object]
     )
     cover = ((lo <= truth) & (truth <= hi)).astype(float)
     reject = (~((lo <= 0) & (0 <= hi))).astype(float)
+    lift, drop = lo > 0, hi < 0
+    wrong = ((lift & (truth < 0)) | (drop & (truth > 0))).astype(float)
     se_mse = clustered_se(err**2, cl)
     out.update(
         rmse=math.sqrt(mse),
@@ -249,22 +263,45 @@ def score_cell(t: pd.DataFrame, alpha: float, cluster: str) -> dict[str, object]
         mc_se_coverage=clustered_se(cover, cl),
         reject_rate=float(reject.mean()),
         mc_se_reject=clustered_se(reject, cl),
+        lift_rate=float(lift.mean()),
+        mc_se_lift=clustered_se(lift.astype(float), cl),
+        drop_rate=float(drop.mean()),
+        mc_se_drop=clustered_se(drop.astype(float), cl),
+        wrong_sign_rate=float(wrong.mean()),
+        mc_se_wrong_sign=clustered_se(wrong, cl),
     )
     return out
+
+
+# `score_cell`'s directional rates -> the cells column, and whether it is kept at
+# effect 0 (False: at every other effect)
+_DIRECTIONAL: tuple[tuple[str, str, bool], ...] = (
+    ("lift_rate", "false_lift_rate", True),
+    ("mc_se_lift", "mc_se_false_lift", True),
+    ("drop_rate", "false_drop_rate", True),
+    ("mc_se_drop", "mc_se_false_drop", True),
+    ("wrong_sign_rate", "wrong_sign_rate", False),
+    ("mc_se_wrong_sign", "mc_se_wrong_sign", False),
+)
 
 
 def scorecard(
     raw: pd.DataFrame, keys: list[str], alpha: float, cluster: str
 ) -> pd.DataFrame:
     """One row per ``keys`` group (``keys`` include ``effect``): ``size`` is the
-    rejection rate at effect 0, ``power`` at every other effect."""
+    rejection rate at effect 0, split into ``false_lift_rate`` and
+    ``false_drop_rate``; ``power`` is the rejection rate at every other effect, and
+    ``wrong_sign_rate`` the part of it on the side opposite the effect."""
     rows = []
     for k, t in raw.groupby(keys, sort=True, dropna=False):
         r = dict(zip(keys, k if isinstance(k, tuple) else (k,)))
         r.update(score_cell(t, alpha, cluster))
+        null = r["effect"] == 0
         rate = r.pop("reject_rate", np.nan)
-        r["size"] = rate if r["effect"] == 0 else np.nan
-        r["power"] = rate if r["effect"] != 0 else np.nan
+        r["size"], r["power"] = (rate, np.nan) if null else (np.nan, rate)
+        for scored, column, at_null in _DIRECTIONAL:
+            value = r.pop(scored, np.nan)
+            r[column] = value if at_null == null else np.nan
         rows.append(r)
     return pd.DataFrame(rows)
 
@@ -539,6 +576,10 @@ def _summarize(g: pd.DataFrame, metric: str) -> pd.Series:
     )
 
 
+# Metrics summarized for each effect size apart in every grouping
+_PER_EFFECT: tuple[str, ...] = ("power", "wrong_sign_rate")
+
+
 def metric_summaries(d: pd.DataFrame) -> pd.DataFrame:
     """Across-cell statistics of each metric in ``cells.csv`` as read back from disk,
     by suite, method and grouping, with failed cells excluded and included."""
@@ -560,7 +601,7 @@ def metric_summaries(d: pd.DataFrame) -> pd.DataFrame:
             m = m.assign(bad=_badness(metric, m[metric]))
             for gname, keys in GROUPINGS.items():
                 keys = keys + (
-                    ["effect"] if metric == "power" and "effect" not in keys else []
+                    ["effect"] if metric in _PER_EFFECT and "effect" not in keys else []
                 )
                 sub = m.dropna(subset=keys)
                 if sub.empty:

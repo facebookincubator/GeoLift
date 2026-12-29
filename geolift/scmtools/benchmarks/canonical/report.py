@@ -8,9 +8,11 @@
 Turns the per-cell scorecard into the three main artifacts plus the supplement:
   1. Summary table   -- per method x scenario: worst-cell RMSE and interval score
                         (median +/- IQR), and the size-violation count.
-  2. Size table      -- every shape cell at tau=0, with the gate flag.
-  3. Power curves    -- per (method, scenario, shape): tau vs. power (long CSV for
-                        external plotting) plus the interpolated MDE80.
+  2. Size table      -- every shape cell at tau=0, with its false lifts and false
+                        drops and the gate flag.
+  3. Power curves    -- per (method, scenario, shape): tau vs. power and the
+                        wrong-sign rate (long CSV for external plotting) plus the
+                        interpolated MDE80.
 Supplement: the full per-cell scorecard CSV and the performance-profile ratios.
 
 Plots are rendered externally from the CSVs (the suite stays plotting-dependency-free
@@ -151,14 +153,24 @@ def _iqr(xs: list[float]) -> float | None:
 # --------------------------------------------------------------------------- #
 # Artifact 2: size table (guardrail)
 # --------------------------------------------------------------------------- #
-_SIZE_COLS = ["method", "scenario", "shape", "size", "mc_se", "bound", "violation"]
+_SIZE_COLS = [
+    "method",
+    "scenario",
+    "shape",
+    "size",
+    "mc_se",
+    "false_lift_rate",
+    "false_drop_rate",
+    "bound",
+    "violation",
+]
 
 
 def size_rows(
     scores: list[CellScore], critical_count: int | None, n_reps: int
 ) -> list[list[object]]:
-    """Every shape cell at tau=0, flagged when its null-rejection COUNT reaches the
-    exact-binomial gate. The ``bound`` column reports the equivalent rate threshold
+    """Every shape cell at tau=0, with its size split into false lifts and false drops,
+    flagged when its null-rejection COUNT reaches the exact-binomial gate. The ``bound`` column reports the equivalent rate threshold
     (k*/R) for readability against ``size``, but the flag is computed on counts."""
     bound = critical_count / n_reps if critical_count is not None and n_reps else None
     rows: list[list[object]] = []
@@ -172,6 +184,8 @@ def size_rows(
                 s.shape_label,
                 s.size,
                 s.mc_se_size,
+                s.false_lift_rate,
+                s.false_drop_rate,
                 round(bound, 4) if bound is not None else None,
                 size_violation(_reject_count(s), critical_count),
             ]
@@ -182,13 +196,23 @@ def size_rows(
 # --------------------------------------------------------------------------- #
 # Artifact 3: power curves + MDE80 (detection)
 # --------------------------------------------------------------------------- #
-_POWER_COLS = ["method", "scenario", "shape", "effect", "power", "mc_se"]
+_POWER_COLS = [
+    "method",
+    "scenario",
+    "shape",
+    "effect",
+    "power",
+    "mc_se",
+    "wrong_sign_rate",
+]
 _MDE_COLS = ["method", "scenario", "shape", "mde80"]
 
 
 def power_rows(scores: list[CellScore]) -> list[list[object]]:
     """Long tau-vs-power rows for the power-curve panels (one per method/scenario/
-    shape/effect; at tau=0 the power is the size)."""
+    shape/effect; at tau=0 the power is the size), with the wrong-sign rate: the
+    share of replications whose interval lies on the side of 0 opposite the effect
+    (empty at tau=0)."""
     rows: list[list[object]] = []
     for s in sorted(
         scores, key=lambda c: (c.method, c.scenario, c.shape_label, c.effect)
@@ -201,6 +225,7 @@ def power_rows(scores: list[CellScore]) -> list[list[object]]:
                 s.effect,
                 s.power,
                 s.mc_se_power,
+                s.wrong_sign_rate,
             ]
         )
     return rows

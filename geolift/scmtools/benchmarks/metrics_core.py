@@ -15,6 +15,10 @@ Conventions:
   - A failed replication (no valid interval) counts as non-covering AND non-rejecting;
     coverage/rejection denominators are the full attempted-rep count. RMSE and the
     interval score are over successful reps only.
+  - A rejection has a direction: a lift when the interval lies above 0, a drop when it
+    lies below. At no effect they are false lifts and false drops, whose rates add up
+    to the size; with an effect, a rejection on the side opposite the truth is a
+    wrong-sign rejection.
   - Everything is on the caller's reporting scale (relative-% for counts/revenue,
     level for Gaussian); `tau` is that rep's estimand on that scale.
 """
@@ -84,6 +88,12 @@ class _RateMetrics(NamedTuple):
     mc_se_coverage: float | None
     reject_rate: float | None
     mc_se_reject: float | None
+    lift_rate: float | None
+    mc_se_lift: float | None
+    drop_rate: float | None
+    mc_se_drop: float | None
+    wrong_sign_rate: float | None
+    mc_se_wrong_sign: float | None
 
 
 def _point_metrics(ok: list[_Ok]) -> _PointMetrics:
@@ -129,17 +139,37 @@ def _interval_metrics(ok: list[_Ok], alpha: float) -> _IntervalMetrics:
     return _IntervalMetrics(float(is_vals.mean()), mc_se_is, mean_width, se_over_sd)
 
 
+def _binomial_se(rate: float, n: int) -> float:
+    return math.sqrt(rate * (1.0 - rate) / n)
+
+
 def _rate_metrics(ok: list[_Ok], n: int) -> _RateMetrics:
-    """Coverage and rejection over the FULL denominator (failures count against them)."""
+    """Coverage and rejection over the FULL denominator (failures count against them).
+    Rejections split into lifts (interval above 0) and drops (below 0), which add up to
+    the rejection rate when every interval has lo <= hi; the wrong-sign rate counts the
+    ones opposite a nonzero truth, and is None when every truth is 0."""
     if not n:
-        return _RateMetrics(None, None, None, None)
+        return _RateMetrics(*[None] * 10)
     coverage = sum(1 for o in ok if o.lo <= o.tau <= o.hi) / n
     reject_rate = sum(1 for o in ok if not (o.lo <= 0.0 <= o.hi)) / n
+    lift_rate = sum(1 for o in ok if o.lo > 0.0) / n
+    drop_rate = sum(1 for o in ok if o.hi < 0.0) / n
+    wrong_sign_rate = wrong_sign_se = None
+    if any(o.tau != 0.0 for o in ok):
+        wrong = sum(1 for o in ok if (o.lo > 0.0 > o.tau) or (o.hi < 0.0 < o.tau))
+        wrong_sign_rate = wrong / n
+        wrong_sign_se = _binomial_se(wrong_sign_rate, n)
     return _RateMetrics(
         coverage,
-        math.sqrt(coverage * (1.0 - coverage) / n),
+        _binomial_se(coverage, n),
         reject_rate,
-        math.sqrt(reject_rate * (1.0 - reject_rate) / n),
+        _binomial_se(reject_rate, n),
+        lift_rate,
+        _binomial_se(lift_rate, n),
+        drop_rate,
+        _binomial_se(drop_rate, n),
+        wrong_sign_rate,
+        wrong_sign_se,
     )
 
 
@@ -162,6 +192,12 @@ class RepMetrics(NamedTuple):
     mc_se_coverage: float | None
     reject_rate: float | None  # size when taus are 0, power otherwise
     mc_se_reject: float | None
+    lift_rate: float | None  # intervals above 0: the false lift rate when taus are 0
+    mc_se_lift: float | None
+    drop_rate: float | None  # intervals below 0: the false drop rate when taus are 0
+    mc_se_drop: float | None
+    wrong_sign_rate: float | None  # rejections opposite tau; None when taus are 0
+    mc_se_wrong_sign: float | None
 
 
 def rep_metrics(
@@ -197,6 +233,12 @@ def rep_metrics(
         mc_se_coverage=rt.mc_se_coverage,
         reject_rate=rt.reject_rate,
         mc_se_reject=rt.mc_se_reject,
+        lift_rate=rt.lift_rate,
+        mc_se_lift=rt.mc_se_lift,
+        drop_rate=rt.drop_rate,
+        mc_se_drop=rt.mc_se_drop,
+        wrong_sign_rate=rt.wrong_sign_rate,
+        mc_se_wrong_sign=rt.mc_se_wrong_sign,
     )
 
 
@@ -206,11 +248,10 @@ def rep_metrics(
 # variant rejection, and the accuracy/interval metrics come from the effect variant.
 # --------------------------------------------------------------------------- #
 class HasMetrics(Protocol):
-    """Structural type for anything the specs read: both ``RepMetrics`` (the bundle
-    from ``rep_metrics``) and the runners' ``MetricRow`` satisfy it, so a spec applies
-    to either without importing a concrete row type. Members are read-only properties
-    so the immutable ``RepMetrics`` NamedTuple satisfies it alongside the mutable
-    ``MetricRow`` dataclass."""
+    """Structural type for anything the specs read, such as ``RepMetrics`` (the bundle
+    from ``rep_metrics``), so a spec applies without importing a concrete row type.
+    Members are read-only properties so the immutable ``RepMetrics`` NamedTuple
+    satisfies it."""
 
     @property
     def rmse(self) -> float | None: ...
@@ -220,6 +261,12 @@ class HasMetrics(Protocol):
     def coverage(self) -> float | None: ...
     @property
     def reject_rate(self) -> float | None: ...
+    @property
+    def lift_rate(self) -> float | None: ...
+    @property
+    def drop_rate(self) -> float | None: ...
+    @property
+    def wrong_sign_rate(self) -> float | None: ...
     @property
     def bias(self) -> float | None: ...
     @property
@@ -233,15 +280,20 @@ class HasMetrics(Protocol):
 MetricSpec = list[tuple[str, Callable[[HasMetrics, HasMetrics], float | None]]]
 
 # Canonical benchmark metric set. Order: the two primaries (RMSE, interval score),
-# then size, then the secondaries. Size is the null-variant rejection; every other
-# metric comes from the effect variant. Power is at the study's single effect level;
-# MDE80 needs an effect grid and is not part of this set.
+# then size and its split into false lifts and false drops, then the secondaries.
+# Size and its split are the null-variant rejections; every other metric comes from
+# the effect variant. Power is at the study's single effect level and counts
+# rejections either way; wrong_sign_rate is the part on the wrong side. MDE80 needs an
+# effect grid and is not part of this set.
 CANONICAL_METRICS: MetricSpec = [
     ("rmse", lambda null, eff: eff.rmse),
     ("interval_score", lambda null, eff: eff.interval_score),
     ("size", lambda null, eff: null.reject_rate),
+    ("false_lift_rate", lambda null, eff: null.lift_rate),
+    ("false_drop_rate", lambda null, eff: null.drop_rate),
     ("coverage", lambda null, eff: eff.coverage),
     ("power", lambda null, eff: eff.reject_rate),
+    ("wrong_sign_rate", lambda null, eff: eff.wrong_sign_rate),
     ("bias", lambda null, eff: eff.bias),
     ("variance", lambda null, eff: eff.variance),
     ("se_over_sd", lambda null, eff: eff.se_over_sd),
@@ -252,7 +304,7 @@ def emit_metric_set(
     spec: MetricSpec, null: HasMetrics, effect: HasMetrics
 ) -> dict[str, float | None]:
     """Apply a metric-set spec to a method's null- and effect-variant metrics (a
-    ``RepMetrics`` or a ``MetricRow``), returning an ordered {column: value} dict."""
+    ``RepMetrics``), returning an ordered {column: value} dict."""
     return {col: fn(null, effect) for col, fn in spec}
 
 

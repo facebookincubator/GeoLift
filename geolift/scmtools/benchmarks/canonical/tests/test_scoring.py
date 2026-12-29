@@ -16,7 +16,13 @@ def _req(v: float | None) -> float:
     return v
 
 
-def _score(ests: list[Estimate], taus: list[float], *, method: str = "m") -> CellScore:
+def _score(
+    ests: list[Estimate],
+    taus: list[float],
+    *,
+    method: str = "m",
+    effect: float = 0.10,
+) -> CellScore:
     return scoring.score_cell(
         ests,
         taus,
@@ -26,7 +32,7 @@ def _score(ests: list[Estimate], taus: list[float], *, method: str = "m") -> Cel
         shape_label="nt5_nc10",
         n_treated=5,
         n_control=10,
-        effect=0.10,
+        effect=effect,
         family="counts",
         scale="relative",
     )
@@ -39,6 +45,8 @@ def _cs(
     shape_label: str = "s",
     effect: float = 0.10,
     power: float | None = None,
+    false_lift_rate: float | None = None,
+    false_drop_rate: float | None = None,
 ) -> CellScore:
     return CellScore(
         method="m",
@@ -73,8 +81,14 @@ def _cs(
         mc_se_coverage=None,
         size=None,
         mc_se_size=None,
+        false_lift_rate=false_lift_rate,
+        mc_se_false_lift=None,
+        false_drop_rate=false_drop_rate,
+        mc_se_false_drop=None,
         power=power,
         mc_se_power=None,
+        wrong_sign_rate=None,
+        mc_se_wrong_sign=None,
         mean_width=None,
         se_over_sd=None,
     )
@@ -133,6 +147,33 @@ class ScoreCellTest(unittest.TestCase):
         s = _score(ests, [0.10] * 100)
         self.assertTrue(s.cell_failed)  # 6% > 5%
 
+    def test_null_rejections_split_into_false_lifts_and_false_drops(self) -> None:
+        ests = [
+            Estimate(0.10, 0.05, 0.15),  # false lift
+            Estimate(0.08, 0.01, 0.20),  # false lift
+            Estimate(-0.10, -0.15, -0.05),  # false drop
+            Estimate(0.0, -0.05, 0.05),  # no rejection
+        ]
+        s = _score(ests, [0.0] * 4, effect=0.0)
+        self.assertEqual(
+            (s.size, s.false_lift_rate, s.false_drop_rate), (0.75, 0.5, 0.25)
+        )
+        self.assertAlmostEqual(_req(s.mc_se_false_lift), (0.5 * 0.5 / 4) ** 0.5)
+        self.assertIsNone(s.wrong_sign_rate)  # no effect, so no wrong side
+
+    def test_wrong_sign_rate_counts_rejections_opposite_the_effect(self) -> None:
+        ests = [
+            Estimate(0.10, 0.05, 0.15),  # right sign
+            Estimate(-0.10, -0.15, -0.05),  # wrong sign
+            Estimate(0.0, -0.05, 0.05),  # no rejection
+            Estimate(error="boom"),  # failure: neither
+        ]
+        s = _score(ests, [0.10] * 4)
+        self.assertEqual((s.power, s.wrong_sign_rate), (0.5, 0.25))
+        self.assertIsNone(s.false_lift_rate)  # set only at effect 0
+        drop = _score(ests, [-0.10] * 4, effect=-0.10)
+        self.assertEqual((drop.power, drop.wrong_sign_rate), (0.5, 0.25))
+
     def test_misaligned_lengths_raise(self) -> None:
         with self.assertRaises(ValueError):
             _score([Estimate(0.1, 0.0, 0.2)], [0.1, 0.1])
@@ -140,12 +181,23 @@ class ScoreCellTest(unittest.TestCase):
 
 class AttachSizeTest(unittest.TestCase):
     def test_size_comes_from_the_same_methods_effect_zero_cell(self) -> None:
-        null = _cs(0.1, 0.1, effect=0.0, power=0.04)
+        null = _cs(
+            0.1,
+            0.1,
+            effect=0.0,
+            power=0.04,
+            false_lift_rate=0.03,
+            false_drop_rate=0.01,
+        )
         other_shape_null = _cs(0.1, 0.1, shape_label="t", effect=0.0, power=0.5)
         effect = _cs(0.1, 0.1, effect=0.10, power=0.9)
         orphan = _cs(0.1, 0.1, shape_label="u", effect=0.10, power=0.7)
         out = scoring.attach_size([effect, orphan], [null, other_shape_null])
         self.assertEqual([(s.size, s.power) for s in out], [(0.04, 0.9), (None, 0.7)])
+        self.assertEqual(
+            [(s.false_lift_rate, s.false_drop_rate) for s in out],
+            [(0.03, 0.01), (None, None)],
+        )
         (null_out,) = scoring.attach_size([null])
         self.assertEqual((null_out.size, null_out.power), (0.04, 0.04))
 

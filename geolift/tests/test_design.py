@@ -580,7 +580,8 @@ class FixedHoldoutTest(TestCase):
 
 def _example_design(**overrides: Any) -> GeoDesignResult:
     """A GO_DARK design on the simulated example panel's history."""
-    panel = simulated_example_panel()
+    panel = overrides.pop("panel", None)
+    panel = simulated_example_panel() if panel is None else panel
     overrides.setdefault("intervention", Intervention.GO_DARK)
     return design_geo_study(
         GeoDesignConfig(
@@ -867,6 +868,196 @@ class GoDarkDefaultsTest(TestCase):
             list(result.treated_geos), BASE["arms_LAUNCH"]["treated_unit_ids"]
         )
         self.assertEqual(_fallback_notes(w.message for w in caught), [])
+
+
+class SmallLaunchTest(TestCase):
+    """A LAUNCH that holds out most of the volume keeps large geos unexposed."""
+
+    def _shares(self, result: GeoDesignResult) -> pd.Series:
+        panel = simulated_example_panel()
+        window = result.window
+        train = panel[panel["date"].between(window.training_start, window.training_end)]
+        shares = train.groupby("geo")["conversions"].sum()
+        return shares / shares.sum()
+
+    def test_no_exposed_geo_holds_a_fifth_of_the_exposed_share(self) -> None:
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            result = _example_design(holdout_share=0.75, intervention="LAUNCH")
+            before = _example_design(
+                holdout_share=0.75, intervention="LAUNCH", max_geo_share=1.0
+            )
+        shares = self._shares(result)
+
+        self.assertEqual(result.assignment_status, "assigned")
+        self.assertGreaterEqual(shares[list(before.exposed_geos)].max(), 0.05)
+        self.assertLess(shares[list(result.exposed_geos)].max(), 0.05)
+        large = result.provenance["large_geos_held_out"]
+        self.assertEqual(set(large), set(shares.index[shares >= 0.05]))
+        self.assertLessEqual(set(large), set(result.holdout_geos))
+        self.assertAlmostEqual(result.provenance["max_exposed_geo_share"], 0.05)
+        self.assertEqual(result.provenance["forced_holdout_geos"], ())
+        self.assertNotIn("large_geos_held_out", before.provenance)
+        self.assertEqual(_fallback_notes(w.message for w in caught), [])
+
+    def test_a_forced_exposed_geo_stays_exposed(self) -> None:
+        largest = self._shares(
+            _example_design(holdout_share=0.75, intervention="LAUNCH")
+        ).idxmax()
+        result = _example_design(
+            holdout_share=0.75, intervention="LAUNCH", forced_exposed_geos=[largest]
+        )
+
+        self.assertIn(largest, result.exposed_geos)
+        self.assertNotIn(largest, result.provenance["large_geos_held_out"])
+
+    def test_candidates_apply_the_limit_too(self) -> None:
+        config = _config(intervention="LAUNCH", holdout_share=0.6, inference=[])
+        choices = design_geo_candidates(config, methods=("random",), n_candidates=2)
+        single = design_geo_study(config)
+        for design in (single, *(c.design for c in choices.candidates)):
+            self.assertEqual(
+                design.provenance.get("large_geos_held_out"),
+                single.provenance.get("large_geos_held_out"),
+            )
+
+    def test_saved_launch_distinguishes_large_and_forced_holdouts(self) -> None:
+        panel = simulated_example_panel()
+        config = GeoDesignConfig(
+            panel=panel[panel["date"] <= "2030-11-16"],
+            outcome_var="conversions",
+            geo_var="geo",
+            date_var="date",
+            training_periods=56,
+            test_periods=14,
+            intervention=Intervention.LAUNCH,
+            holdout_share=0.75,
+            forced_holdout_geos=["com-2007"],
+            inference=[],
+        )
+        single = design_geo_study(config)
+        choices = design_geo_candidates(config, methods=("random",), n_candidates=2)
+        self.assertTrue(choices.candidates)
+        large = list(single.provenance["large_geos_held_out"])
+        self.assertTrue(large)
+        self.assertNotIn("com-2007", large)
+        for result in (single, choices):
+            record = result.to_dict()
+            self.assertEqual(record, json.loads(result.to_json()))
+            provenance = record["provenance"]
+            self.assertEqual(provenance["forced_holdout_geos"], ["com-2007"])
+            self.assertEqual(provenance["large_geos_held_out"], large)
+            self.assertEqual(provenance["max_exposed_geo_share"], 0.05)
+        self.assertIsNone(choices.to_dict()["provenance"]["assignment_hash"])
+        restored = design_geo_study(
+            replace(
+                config,
+                forced_holdout_geos=single.to_dict()["provenance"][
+                    "forced_holdout_geos"
+                ],
+            )
+        )
+        self.assertEqual(restored.holdout_geos, single.holdout_geos)
+        self.assertEqual(
+            restored.provenance["assignment_hash"], single.provenance["assignment_hash"]
+        )
+        saved = json.loads(choices.to_json())["candidates"]
+        for candidate, row in zip(choices.candidates, saved, strict=True):
+            self.assertEqual(
+                row["design"]["provenance"],
+                json.loads(json.dumps(candidate.design.provenance)),
+            )
+
+    def test_no_assignment_does_not_claim_automatic_holdouts(self) -> None:
+        panel = simulated_example_panel()
+        config = GeoDesignConfig(
+            panel=panel[panel["date"] <= "2030-11-16"],
+            outcome_var="conversions",
+            geo_var="geo",
+            date_var="date",
+            training_periods=300,
+            test_periods=14,
+            intervention=Intervention.LAUNCH,
+            holdout_share=0.75,
+            forced_holdout_geos=["com-2007"],
+            inference=[],
+        )
+        single = design_geo_study(config)
+        choices = design_geo_candidates(config, methods=("random",), n_candidates=2)
+        self.assertFalse(single.holdout_geos)
+        self.assertFalse(choices.candidates)
+        for provenance in (
+            single.provenance,
+            json.loads(single.to_json())["provenance"],
+            json.loads(choices.to_json())["provenance"],
+        ):
+            self.assertEqual(list(provenance["forced_holdout_geos"]), ["com-2007"])
+            self.assertNotIn("large_geos_held_out", provenance)
+            self.assertNotIn("max_exposed_geo_share", provenance)
+
+    def test_a_limit_the_search_cannot_meet_is_dropped_with_a_note(self) -> None:
+        # Six similar geos: each holds more than a fifth of the exposed share.
+        config = _config(intervention="LAUNCH", holdout_share=0.8, inference=[])
+        with self.assertWarnsRegex(
+            SCMToolsWarning, "dropped the LAUNCH default that holds out geos"
+        ):
+            fallback = design_geo_study(config)
+        explicit = design_geo_study(replace(config, max_geo_share=1.0))
+
+        self.assertEqual(fallback.assignment_status, "assigned")
+        self.assertEqual(fallback.exposed_geos, explicit.exposed_geos)
+        self.assertNotIn("large_geos_held_out", fallback.provenance)
+        self.assertNotIn("large_geos_held_out", fallback.to_dict()["provenance"])
+        self.assertNotIn("max_exposed_geo_share", fallback.to_dict()["provenance"])
+        self.assertIn("LAUNCH default", fallback.validity_warnings[-1])
+        self.assertIn("above holdout_share=0.8", fallback.validity_warnings[-1])
+
+    def test_a_launch_that_exposes_most_geos_has_no_limit(self) -> None:
+        for share in (0.2, 0.5):
+            with self.subTest(share=share):
+                default = _example_design(holdout_share=share, intervention="LAUNCH")
+                self.assertNotIn("large_geos_held_out", default.provenance)
+
+    def test_a_ceiling_the_caller_sets_turns_the_limit_off(self) -> None:
+        # The ceiling keeps large geos exposed, so the default must not hold them out.
+        result = _example_design(
+            holdout_share=0.75, intervention="LAUNCH", max_geo_outcome=1e12
+        )
+        self.assertNotIn("large_geos_held_out", result.provenance)
+        self.assertEqual(result.provenance["max_geo_outcome"], 1e12)
+        self.assertEqual(
+            json.loads(result.to_json())["provenance"]["max_geo_outcome"], 1e12
+        )
+
+    def test_a_geo_below_the_callers_floor_is_not_held_out(self) -> None:
+        # The largest geo by volume has few conversions, and the floor rules it out.
+        base = _example_design(holdout_share=0.75, intervention="LAUNCH")
+        largest = self._shares(base).idxmax()
+        panel = simulated_example_panel()
+        panel["volume"] = panel["conversions"]
+        panel["conversions"] = panel["conversions"].astype(float)
+        panel.loc[panel["geo"] == largest, "conversions"] /= 20
+        window = base.window
+        train = panel["date"].between(window.training_start, window.training_end)
+        low = panel[train & (panel["geo"] == largest)]["conversions"].sum()
+        result = _example_design(
+            panel=panel,
+            holdout_share=0.75,
+            intervention="LAUNCH",
+            volume_var="volume",
+            min_geo_outcome=float(low) + 1,
+        )
+
+        self.assertIn(largest, result.exposed_geos)
+        large = result.provenance["large_geos_held_out"]
+        self.assertGreater(len(large), 0)
+        self.assertNotIn(largest, large)
+
+    def test_a_malformed_panel_still_reports_its_own_error(self) -> None:
+        config = _config(intervention="LAUNCH", holdout_share=0.75)
+        broken = config.panel.rename(columns={config.outcome_var: "other"})
+        with self.assertRaisesRegex(ValueError, config.outcome_var):
+            design_geo_study(replace(config, panel=broken))
 
 
 class SummaryTest(TestCase):

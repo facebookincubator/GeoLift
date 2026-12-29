@@ -10,7 +10,8 @@ arm is filled to a required share of training outcome volume, or of
 `volume_var`, or fixed by `holdout_geos`, which evaluates exactly that holdout;
 geos can be forced into either arm, and per-geo caps keep geos out of the
 holdout (under GO_DARK, unless set: none at or above a fifth of the holdout
-share); geos with no training volume are left out, and
+share; under LAUNCH with most of the volume held out, none at or above a fifth of
+the exposed share is exposed); geos with no training volume are left out, and
 at least five must remain; the panel is daily; the relative MDE is rejected when
 its SE is below 1e-6 or the reserved block's relative effect is at least 50% in
 magnitude; and an unset estimator is ASC for one treated geo and GSDID without
@@ -85,8 +86,9 @@ GEO_DESIGN_SCHEMA_VERSION = 6
 # The holdout share a fixed holdout requests: its forced geos already meet
 # it, so the search adds none.
 _FIXED_HOLDOUT_SHARE = sys.float_info.min
-# The GO_DARK default for an unset `max_geo_share` is `holdout_share` over this.
-_GO_DARK_CAP_DIVISOR = 5
+# The GO_DARK default for an unset `max_geo_share` is `holdout_share` over this;
+# a small LAUNCH holds out the geos with the exposed share over this or more.
+_CAP_DIVISOR = 5
 # Geos a summary's geo list shows before counting the rest.
 _LISTED_GEOS = 30
 # Largest donor weights a summary shows.
@@ -435,6 +437,14 @@ class GeoDesignConfig:
     `max_geo_share=1.0` gives the design without the default, though its
     assignment hash records the cap.
 
+    Under LAUNCH with `holdout_share` above 0.5, the default protects the smaller
+    exposed arm. Geos with at least a fifth of the exposed share of total volume
+    join the holdout before the search, except `forced_exposed_geos` and geos
+    below `min_geo_outcome`. If these large geos and `forced_holdout_geos`
+    together exceed `holdout_share`, or the search cannot meet the limit, the
+    design runs without it and warns. Setting `max_geo_share` or `max_geo_outcome`
+    disables this default.
+
     Attributes:
         panel: Daily panel, one row per geo and day.
         outcome_var: Numeric outcome column.
@@ -447,7 +457,7 @@ class GeoDesignConfig:
             `GO_DARK` turns it off. Strings are accepted.
         holdout_share: Target fraction of total volume in the holdout
             (unexposed) arm, in (0, 1); required unless `holdout_geos` is set.
-            Under GO_DARK it also sets the default `max_geo_share`.
+            It also sets the default per-geo size limit; see `max_geo_share`.
         holdout_geos: A holdout chosen in advance: the design evaluates
             exactly these geos, every other positive-volume geo exposed,
             without a search, so `holdout_share`, the forced geos,
@@ -486,9 +496,13 @@ class GeoDesignConfig:
         forced_exposed_geos: Geos kept in the exposed arm.
         zero_fill: Treat missing geo-days as zero; a day missing for every geo
             is skipped, not filled.
-        max_geo_share: Per-geo cap; a geo with at least this share of total
-            volume cannot be held out. None caps at `holdout_share / 5` under
-            GO_DARK and sets no cap under LAUNCH.
+        max_geo_share: A number keeps geos with at least that share of total
+            volume out of the holdout, so they stay exposed unless forced.
+            None defaults to `holdout_share / 5` under GO_DARK. Under LAUNCH
+            above 0.5, with no `max_geo_outcome`, None instead keeps geos at
+            or above `(1 - holdout_share) / 5` out of the exposed arm. To keep
+            specific geos out of the launch, use `forced_holdout_geos`, not a
+            numeric cap.
         min_geo_outcome: Per-geo floor; a geo whose training outcome total is
             below this cannot be held out.
         max_geo_outcome: Per-geo ceiling; a geo whose training outcome total
@@ -608,7 +622,7 @@ class GeoDesignConfig:
             and 0 < share < 1
         )
         if defaulted:
-            core["max_unit_share"] = cast(float, share) / _GO_DARK_CAP_DIVISOR
+            core["max_unit_share"] = cast(float, share) / _CAP_DIVISOR
         if fixed:
             core["cost_share"] = _FIXED_HOLDOUT_SHARE
         try:
@@ -819,10 +833,13 @@ class GeoDesignResult:
             "requested_holdout_share": self.requested_holdout_share,
             "window": record["window"],
             "specification": record["specification"],
-            "provenance": _geo_provenance(
-                record["provenance"],
-                self.intervention,
-                self.provenance["assignment_hash"],
+            "provenance": _saved_provenance(
+                _geo_provenance(
+                    record["provenance"],
+                    self.intervention,
+                    self.provenance["assignment_hash"],
+                ),
+                self.provenance,
             ),
             "assignment_reason": self.assignment_reason,
             "unmet_constraints": list(self.unmet_constraints),
@@ -1054,12 +1071,53 @@ def _geo_provenance(
         "zero_fill": provenance["zero_fill"],
         "max_geo_share": provenance["max_unit_share"],
         "min_geo_outcome": provenance["min_unit_outcome"],
+        **(
+            {"max_geo_outcome": provenance["max_unit_outcome"]}
+            if provenance.get("max_unit_outcome") is not None
+            else {}
+        ),
         "min_holdout_geos": provenance["min_cost_arm_units"],
         "mde_windows": provenance["mde_windows"],
         "forced_holdout_geos": provenance[f"forced_{holdout}_units"],
         "forced_exposed_geos": provenance[f"forced_{exposed}_units"],
         "estimator_requested": provenance["estimator_requested"],
         "aggregation_requested": provenance["aggregation_requested"],
+    }
+
+
+def _saved_provenance(
+    saved: dict[str, Any], provenance: Mapping[str, Any]
+) -> dict[str, Any]:
+    """Keep the core's JSON conversions but the geo design's holdout reasons."""
+    saved["forced_holdout_geos"] = list(provenance["forced_holdout_geos"])
+    if "large_geos_held_out" not in provenance:
+        return saved
+    return {
+        **saved,
+        "large_geos_held_out": list(provenance["large_geos_held_out"]),
+        "max_exposed_geo_share": provenance["max_exposed_geo_share"],
+    }
+
+
+def _with_exposed_cap(
+    config: GeoDesignConfig, provenance: dict[str, Any], *, has_holdout: bool
+) -> dict[str, Any]:
+    """Separate requested holdouts from those assigned by the LAUNCH limit."""
+    cap = _exposed_cap(config)
+    if cap is None:
+        return provenance
+    forced = config.forced_holdout_geos
+    if not has_holdout:
+        return {**provenance, "forced_holdout_geos": forced}
+    requested = set(forced)
+    large = tuple(g for g in provenance["forced_holdout_geos"] if g not in requested)
+    if not large:
+        return provenance
+    return {
+        **provenance,
+        "forced_holdout_geos": forced,
+        "max_exposed_geo_share": cap,
+        "large_geos_held_out": large,
     }
 
 
@@ -1104,8 +1162,9 @@ def design_geo_study(config: GeoDesignConfig) -> GeoDesignResult:
     """Proposes holdout and exposed geos, or takes `config.holdout_geos`, and
     evaluates the MDE.
 
-    Under GO_DARK, a search that cannot meet the defaulted `max_geo_share`
-    reruns without it and warns; see `GeoDesignConfig`. `max_geo_share=1.0`
+    A search that cannot meet the default size limit of GO_DARK, or of a LAUNCH
+    that holds out most of the volume, reruns without it and warns; see
+    `GeoDesignConfig`. `max_geo_share=1.0`
     designs without the default.
 
     Args:
@@ -1140,6 +1199,83 @@ def _stopped_short(status: str, reason: str | None) -> str | None:
     return _with_reason(status, reason or None) if status == "infeasible" else None
 
 
+def _exposed_cap(config: GeoDesignConfig) -> float | None:
+    """The share of total volume at which a geo is too large to be exposed: a
+    fifth of the exposed share when a LAUNCH search exposes the smaller arm."""
+    share = config.holdout_share
+    if (
+        config.intervention is not Intervention.LAUNCH
+        or config.max_geo_share is not None
+        or config.max_geo_outcome is not None
+        or share is None
+        or share <= 0.5
+    ):
+        return None
+    return (1 - share) / _CAP_DIVISOR
+
+
+def _large_geos(config: GeoDesignConfig, cap: float) -> tuple[list[GeoId], float]:
+    """The geos to hold out because their share of training volume is at least
+    `cap`, unless forced into an arm or below `min_geo_outcome`, and the share
+    these and the forced holdout geos hold."""
+    volume = config.volume_var or config.outcome_var
+    rows = config.panel[~config.panel[config.geo_var].isin(config.excluded_geos)]
+    days = pd.to_datetime(rows[config.date_var])
+    last = days.max() if config.evaluation_end_ds is None else config.evaluation_end_ds
+    calendar = sorted(days[days <= last].unique())
+    training = calendar[-(config.training_periods + config.test_periods) :]
+    training = training[: config.training_periods]
+    by_geo = rows[days.isin(training)].groupby(config.geo_var)
+    shares = by_geo[volume].sum()
+    shares = shares / shares.sum()
+    # A geo below the caller's floor can't be held out, so it stays exposed.
+    floor = -math.inf if config.min_geo_outcome is None else config.min_geo_outcome
+    eligible = (shares >= cap) & (by_geo[config.outcome_var].sum() >= floor)
+    forced = {*config.forced_holdout_geos, *config.forced_exposed_geos}
+    large = [cast(GeoId, geo) for geo in shares.index[eligible] if geo not in forced]
+    return large, float(shares.reindex([*large, *config.forced_holdout_geos]).sum())
+
+
+def _run_with_exposed_cap(
+    config: GeoDesignConfig,
+    run: Callable[[DesignConfig], _Result],
+    outcome: Callable[[_Result], tuple[str, str | None]],
+    cap: float,
+) -> tuple[_Result, list[tuple[str, type[Warning]]], str | None]:
+    """`_run_with_fallback` for a LAUNCH whose exposed arm is the small one."""
+    try:
+        large, held = _large_geos(config, cap)
+    except (KeyError, TypeError, ValueError):
+        large, held = [], 0.0  # a malformed panel, which the run below reports
+    if not large:
+        return *_caught(config, run, config.design), None
+    share = cast(float, config.holdout_share)
+    if held > share:  # feasible, but the holdout would outgrow the requested share
+        first = (
+            f"together with `forced_holdout_geos` they hold {held:.4g} of total "
+            f"volume, above holdout_share={share:.4g}"
+        )
+    else:
+        design = replace(
+            config.design,
+            forced_donor_units=(*config.design.forced_donor_units, *large),
+        )
+        result, messages = _caught(config, run, design)
+        stopped = _stopped_short(*outcome(result))
+        if stopped is None:
+            return result, messages, None
+        first = _geo_text(stopped, config.intervention)
+    result, messages = _caught(config, run, config.design)
+    if _stopped_short(*outcome(result)) is not None:
+        return result, messages, None
+    note = (
+        f"dropped the LAUNCH default that holds out geos with {cap:.4g} or more of "
+        f"total volume: it cannot hold at this holdout_share ({first}). Name the geos to "
+        "hold out in `forced_holdout_geos` to keep them out of the exposed arm."
+    )
+    return result, [*messages, (note, SCMToolsWarning)], note
+
+
 def _run_with_fallback(
     config: GeoDesignConfig,
     run: Callable[[DesignConfig], _Result],
@@ -1149,8 +1285,12 @@ def _run_with_fallback(
     `outcome` (status, reason) is infeasible. Returns the result, its warnings
     in geo terms (the note last) and the fallback note. A rerun that is still
     infeasible was not stopped by the cap alone, so it returns without the note
-    and its reason names the constraint that binds."""
+    and its reason names the constraint that binds. A LAUNCH that exposes the
+    smaller arm limits that arm instead."""
     design = config.design
+    exposed_cap = _exposed_cap(config)
+    if exposed_cap is not None:
+        return _run_with_exposed_cap(config, run, outcome, exposed_cap)
     result, messages = _caught(config, run, design)
     defaulted = config.max_geo_share is None and design.max_unit_share is not None
     first = _stopped_short(*outcome(result)) if defaulted else None
@@ -1214,7 +1354,11 @@ def _geo_design_result(
         requested_holdout_share=config.holdout_share,
         window=core.window,
         specification=core.specification,
-        provenance=_geo_provenance(core.provenance, intervention, assignment_hash),
+        provenance=_with_exposed_cap(
+            config,
+            _geo_provenance(core.provenance, intervention, assignment_hash),
+            has_holdout=bool(holdout),
+        ),
         design=core,
         assignment_reason=(
             None if reason is None else _geo_text(reason, intervention, fixed)

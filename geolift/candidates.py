@@ -22,6 +22,8 @@ from .design import (
     _geo_text,
     _geo_warning,
     _run_with_fallback,
+    _saved_provenance,
+    _with_exposed_cap,
     GeoDesignConfig,
     GeoDesignResult,
 )
@@ -88,7 +90,7 @@ class GeoDesignCandidatesResult:
     candidates: tuple[GeoDesignCandidate, ...]
     design: DesignCandidatesResult = field(repr=False, compare=False)
     _config: GeoDesignConfig = field(repr=False, compare=False)
-    # The GO_DARK fallback warning, kept in every design's `validity_warnings`.
+    # The fallback warning, kept in every design's `validity_warnings`.
     _note: str | None = field(default=None, repr=False, compare=False)
 
     @property
@@ -158,6 +160,9 @@ class GeoDesignCandidatesResult:
         """Version 3: `status` reads "complete" and the trials' statuses follow
         SCMTools design result version 6; version 2 used "ok"."""
         record = self.design.to_dict()
+        provenance = _geo_provenance(
+            record["provenance"], self._config.intervention, None
+        )
         return {
             "schema_version": 3,
             "status": self.status,
@@ -174,8 +179,11 @@ class GeoDesignCandidatesResult:
             "duplicates": self.duplicates,
             "window": record["window"],
             "volume_denominator": record["total_cost"],
-            "provenance": _geo_provenance(
-                record["provenance"], self._config.intervention, None
+            "provenance": _saved_provenance(
+                provenance,
+                _with_exposed_cap(
+                    self._config, provenance, has_holdout=bool(self.candidates)
+                ),
             ),
             "excluded_geos": _excluded_records(record["excluded_units"]),
             "ineligible_holdout_geos": _excluded_records(
@@ -237,7 +245,7 @@ def design_geo_candidates(
     """Generate and validate unique geo assignments with one prepared panel.
 
     Supports factor and random methods, both interventions, forced/excluded
-    geos, volume columns and per-geo guards, with the GO_DARK defaults and
+    geos, volume columns and per-geo guards, with the default size limits and
     fallback of `GeoDesignConfig`. Methods and draw limits follow
     SCMTools `design_candidates`. The final test block is evaluated only after
     choosing. A fixed `holdout_geos` requests one assignment and must use

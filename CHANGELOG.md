@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- A `LAUNCH` search with `holdout_share` above 0.5 and neither `max_geo_share`
+  nor `max_geo_outcome` set now tries to hold out eligible geos with at least
+  a fifth of the exposed share. The same request can give a different holdout.
+  Set `max_geo_share=1.0` to disable the default. Saved designs and candidate
+  searches distinguish automatic holdouts from geos you explicitly held out.
 - The benchmark guide now explains how to interpret coverage relative to the
   confidence level and how the Better than Legacy column counts coverage.
 
